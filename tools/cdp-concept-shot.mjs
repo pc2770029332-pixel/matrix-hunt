@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 
 const PORT = process.env.CDP_PORT || '9222';
 const URL = process.env.CONCEPT_URL || 'http://127.0.0.1:4173/concept.html';
-const OUT = resolve(process.cwd(), 'shots', 'final', '00-concept.png');
+const OUT = resolve(process.cwd(), 'shots', 'final-v2', '00-concept.png');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();

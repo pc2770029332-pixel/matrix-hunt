@@ -77,7 +77,7 @@
   <div id="sheet-head">
     <div class="kicker">VISUAL DESIGN · CONCEPT SHEET</div>
     <h1>矩阵追猎：零号协议</h1>
-    <p>程序化 3D 模型 · 角色 / 普通怪物 / 精英 / Boss · 视觉设定稿</p>
+    <p>v2 程序化 3D 模型 · 角色 / 悬赏怪 / 精英 / Boss / 武器 · 视觉设定稿</p>
   </div>
   <div id="sheet-foot">
     <span><i style="background:#ffa63d"></i>臂甲 · 重拳 / 击退</span>
@@ -153,7 +153,7 @@
     scene.add(strip);
 
     function addLabel(text, x, y, z, border) {
-      const sprite = makeLabelSprite(text, { height: 1.25, border, fontSize: 52 });
+      const sprite = makeLabelSprite(text, { height: 1.05, border, fontSize: 46 });
       sprite.position.set(x, y, z);
       scene.add(sprite);
     }
@@ -166,13 +166,13 @@
     player.setEquipmentVisuals();
     addLabel('回收员 · 岚 / 满配外骨骼', -17, 4.8, 0, 'rgba(87,199,255,0.65)');
 
-    // 三种普通怪 + 精英 + Boss
+    // 三种普通怪 + 精英 + Boss（v2 起固定怪物有专属称呼，并强化了招式）
     const defs = [
-      { type: 'scavenger', x: -9.5, z: 0, rotation: 0.2, label: '拾荒者 / 近战追击', y: 3.6, border: 'rgba(255,176,122,0.65)' },
-      { type: 'guard', x: -1.5, z: 0, rotation: 0.15, label: '矩阵守卫 / 远程弹幕', y: 4.0, border: 'rgba(141,123,255,0.65)' },
-      { type: 'guard', x: 6.5, z: 0, elite: true, rotation: 0.1, label: '精英矩阵守卫 / 掉落蓝图', y: 4.9, border: 'rgba(255,209,102,0.7)' },
-      { type: 'hound', x: 13.5, z: 0, rotation: 0.15, label: '猎犬 / 高速突进', y: 3.1, border: 'rgba(255,141,141,0.65)' },
-      { type: 'boss', x: 22.5, z: 0, rotation: 0, label: '重装机甲 · 零号 / 三阶段 Boss', y: 9.3, border: 'rgba(255,77,109,0.8)' },
+      { type: 'scavenger', x: -9.5, z: 0, rotation: 0.2, label: '白子轩 / 拾荒者', y: 3.5, border: 'rgba(255,176,122,0.65)' },
+      { type: 'guard', x: -1.5, z: 0, rotation: 0.15, label: '铁砧 / 矩阵守卫', y: 4.1, border: 'rgba(141,123,255,0.65)' },
+      { type: 'guard', x: 6.5, z: 0, elite: true, rotation: 0.1, label: '矩阵裁决者 / 精英', y: 5.0, border: 'rgba(255,209,102,0.7)' },
+      { type: 'hound', x: 13.5, z: 0, rotation: 0.15, label: '赤牙 / 猎犬', y: 3.0, border: 'rgba(255,141,141,0.65)' },
+      { type: 'boss', x: 22.5, z: 0, rotation: 0, label: '重装机甲 · 零号 / Boss', y: 9.3, border: 'rgba(255,77,109,0.8)' },
     ];
 
     for (const def of defs) {

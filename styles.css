@@ -716,7 +716,7 @@ h1 span {
 }
 
 #big-map {
-  width: min(100%, 560px);
+  width: min(100%, 480px);
   height: auto;
   aspect-ratio: 1;
   border-radius: 12px;
@@ -752,6 +752,7 @@ h1 span {
 .dot.elite { background: #ffd166; }
 .dot.boss { background: #ff5c6c; }
 .dot.crate { background: #7fe9ff; border-radius: 2px; }
+.dot.spawner { background: #b6a5ff; border-radius: 1px; transform: rotate(45deg); }
 
 .line {
   display: inline-block;
@@ -1011,5 +1012,371 @@ body.playing #crosshair {
 
   #toast {
     top: 70px;
+  }
+}
+
+/* ============ v2：开始界面存档信息 ============ */
+.btn.small {
+  padding: 5px 10px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.start-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 10px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  pointer-events: auto;
+}
+
+.start-meta b {
+  color: var(--gold);
+  font-weight: 700;
+}
+
+.start-meta .btn {
+  margin-left: auto;
+}
+
+.hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.sound-btn {
+  color: #cfefff;
+  white-space: nowrap;
+}
+
+.res-row {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+
+/* ============ v2：武器栏与武器状态 ============ */
+#weapon-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.weapon-slot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 142px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  backdrop-filter: blur(8px);
+  opacity: 0.78;
+  transition: transform 0.18s ease, opacity 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.weapon-slot.active {
+  opacity: 1;
+  transform: translateY(-3px);
+  border-color: rgba(87, 199, 255, 0.85);
+  box-shadow: 0 0 18px rgba(87, 199, 255, 0.2);
+}
+
+.weapon-slot.melee {
+  border-color: rgba(255, 166, 61, 0.6);
+}
+
+.weapon-key {
+  flex: none;
+  min-width: 22px;
+  padding: 2px 6px;
+  text-align: center;
+  font-size: 10px;
+  border-radius: 5px;
+  color: #cfefff;
+  background: rgba(87, 199, 255, 0.12);
+  border: 1px solid rgba(87, 199, 255, 0.3);
+}
+
+.weapon-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.weapon-name {
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.weapon-ammo {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.weapon-slot.active .weapon-ammo {
+  color: var(--cyan-soft);
+}
+
+#weapon-status {
+  position: absolute;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  font-size: 12px;
+  color: var(--cyan-soft);
+  letter-spacing: 0.5px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.7);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+#prompt {
+  bottom: 132px;
+}
+
+/* ============ v2：击杀“掉”字 ============ */
+#kill-pop {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 55;
+  margin: 0;
+  font-size: var(--pop-size, 6vmin);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--pop-color, #e8f7ff);
+  text-shadow:
+    0 0 26px var(--pop-glow, rgba(127, 233, 255, 0.7)),
+    0 4px 0 rgba(0, 0, 0, 0.55),
+    0 0 64px var(--pop-glow, rgba(127, 233, 255, 0.7));
+  transform: translate(-50%, -50%) scale(0.45);
+  opacity: 0;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform, opacity;
+}
+
+#kill-pop.show {
+  animation: killPop var(--pop-ms, 350ms) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes killPop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.3) rotate(-6deg);
+  }
+  12% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.22) rotate(2deg);
+  }
+  30% {
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  72% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -64%) scale(0.94);
+  }
+}
+
+/* ============ v2：商店标签页与武器行 ============ */
+.shop-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.btn.tab {
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.btn.tab.active {
+  color: #06131f;
+  font-weight: 700;
+  border-color: transparent;
+  background: linear-gradient(135deg, #57c7ff, #7d6bff);
+}
+
+.shop-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.shop-level {
+  color: var(--gold);
+  font-size: 12px;
+  margin-left: 6px;
+}
+
+.shop-desc b {
+  color: var(--cyan-soft);
+}
+
+/* ============ v2：悬赏名册 ============ */
+.bounty-panel {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(87, 199, 255, 0.15);
+  text-align: left;
+}
+
+.bounty-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--cyan-soft);
+  letter-spacing: 1px;
+}
+
+.bounty-head span {
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0;
+}
+
+.bounty-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bounty-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: rgba(5, 16, 28, 0.62);
+  border: 1px solid rgba(87, 199, 255, 0.12);
+  font-size: 12px;
+}
+
+.bounty-item.done {
+  opacity: 0.6;
+  border-color: rgba(125, 255, 178, 0.25);
+}
+
+.bounty-name {
+  color: #eaf7ff;
+  white-space: nowrap;
+}
+
+.bounty-name small {
+  margin-left: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.bounty-reward {
+  color: var(--gold);
+  font-size: 10px;
+  text-align: right;
+}
+
+/* ============ v2：评价面板 ============ */
+.rating-panel {
+  max-width: 540px;
+  margin: 8px auto 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(87, 199, 255, 0.18);
+  background: rgba(5, 16, 28, 0.58);
+}
+
+.rating-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 10px;
+}
+
+.rating-grade {
+  font-size: 46px;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--gold);
+}
+
+.rating-caption {
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 1px;
+}
+
+.rating-breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #bfe4fb;
+}
+
+.rating-breakdown b {
+  color: var(--gold);
+}
+
+.rating-tip {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ============ v2：中屏布局 ============ */
+@media (max-width: 1250px) {
+  #controls-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  #weapon-bar {
+    gap: 6px;
+    bottom: 12px;
+  }
+
+  .weapon-slot {
+    min-width: 0;
+    padding: 7px 8px;
+    gap: 6px;
+  }
+
+  .weapon-name {
+    font-size: 11px;
+  }
+
+  #weapon-status {
+    bottom: 92px;
+  }
+
+  .bounty-list {
+    grid-template-columns: 1fr;
   }
 }

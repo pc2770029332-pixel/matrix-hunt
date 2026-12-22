@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import {
-  STORY, EQUIPMENT, SPAWNS, ARENA, COMBAT,
+  STORY, EQUIPMENT, SPAWNS, ARENA, COMBAT, ECONOMY, WEAPONS, WEAPON_DEFAULTS, MELEE,
+  SPAWNER_RULES, KILL_FEEDBACK, EVALUATION, ENEMY_TYPES,
 } from './config.js';
 import {
-  clamp, dist2D, damageAfterDefense, resolveCircleCollisions, pointInColliders,
-  disposeObject,
+  clamp, dist2D, damageAfterDefense, resolveCircleCollisions, pointInColliders, disposeObject,
 } from './helpers.js';
 import { createWorld } from './world.js';
 import {
   createPlayer, createEnemy, createProjectileMesh, createPickupMesh,
 } from './entities.js';
 import { drawMap } from './minimap.js';
+import { SoundManager } from './audio.js';
+import {
+  loadMeta, saveMeta, clearMeta, isBetterGrade,
+} from './meta.js';
 
 // ============================================================
 // DOM 引用
@@ -18,14 +22,21 @@ import { drawMap } from './minimap.js';
 const $ = (id) => document.getElementById(id);
 // 低画质模式：?lowfx=1（用于自动化测试与低配设备；关闭阴影、抗锯齿，像素比固定为 1）
 const LOW_FX = new URLSearchParams(window.location.search).has('lowfx');
+const audio = new SoundManager();
+
 const dom = {
   canvasWrap: $('canvas-wrap'),
   start: $('start-screen'),
   startBtn: $('start-btn'),
   storyList: $('story-list'),
+  bestGrade: $('best-grade'),
+  bestTime: $('best-time'),
+  nextSupply: $('next-supply'),
+  clearMetaBtn: $('clear-meta-btn'),
   hud: $('hud'),
   hudStats: $('hud-stats'),
   levelChip: $('level-chip'),
+  soundBtn: $('sound-btn'),
   hpFill: $('hp-fill'),
   hpText: $('hp-text'),
   xpFill: $('xp-fill'),
@@ -35,6 +46,7 @@ const dom = {
   spdText: $('spd-text'),
   crystalCount: $('crystal-count'),
   blueprintCount: $('blueprint-count'),
+  weaponCoreCount: $('weapon-core-count'),
   beaconCount: $('beacon-count'),
   equipArm: $('equip-arm'),
   equipChest: $('equip-chest'),
@@ -44,7 +56,16 @@ const dom = {
   bossName: $('boss-name'),
   bossPhase: $('boss-phase'),
   bossFill: $('boss-fill'),
-  controlsHint: $('controls-hint'),
+  cameraModeLabel: $('camera-mode'),
+  weaponPrimary: $('weapon-primary'),
+  weaponPrimaryName: $('weapon-primary-name'),
+  weaponPrimaryAmmo: $('weapon-primary-ammo'),
+  weaponSecondary: $('weapon-secondary'),
+  weaponSecondaryName: $('weapon-secondary-name'),
+  weaponSecondaryAmmo: $('weapon-secondary-ammo'),
+  weaponMelee: $('weapon-melee'),
+  weaponMeleeLabel: $('weapon-melee-label'),
+  weaponStatus: $('weapon-status'),
   dashSkill: $('dash-skill'),
   dashCd: $('dash-cd'),
   ultSkill: $('ult-skill'),
@@ -52,22 +73,28 @@ const dom = {
   prompt: $('prompt'),
   shop: $('shop-screen'),
   shopClose: $('shop-close'),
+  shopTabs: $('shop-tabs'),
   shopRes: $('shop-res'),
   shopList: $('shop-list'),
   healBtn: $('heal-btn'),
+  shopHint: $('shop-hint'),
   mapOverlay: $('map-screen'),
   bigMap: $('big-map'),
   mapClose: $('map-close'),
+  bountyList: $('bounty-list'),
   death: $('death-screen'),
   deathCount: $('death-count'),
   victory: $('victory-screen'),
   victoryStory: $('victory-story'),
+  victoryRating: $('victory-rating'),
   victoryStats: $('victory-stats'),
   defeat: $('defeat-screen'),
+  defeatRating: $('defeat-rating'),
   defeatStats: $('defeat-stats'),
   toast: $('toast'),
   hurt: $('hurt-vignette'),
   floatLayer: $('float-layer'),
+  killPop: $('kill-pop'),
   crosshair: $('crosshair'),
   fatal: $('fatal'),
   fatalText: $('fatal-text'),
@@ -100,6 +127,13 @@ const state = {
   respawnTimer: 0,
   victoryTimer: 0,
   nearBase: false,
+  cameraMode: 'follow',
+  damageTaken: 0,
+  combo: 0,
+  comboTimer: 0,
+  maxCombo: 0,
+  bountyClaimed: new Set(),
+  shopTab: 'gear',
 };
 
 const keys = new Set();
@@ -109,12 +143,17 @@ const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const aimPoint = new THREE.Vector3();
 const tmpVec = new THREE.Vector3();
+const yAxis = new THREE.Vector3(0, 1, 0);
 
-const CAM_OFFSET = new THREE.Vector3(0, 24, 26);
-const CAM_LOOK_OFFSET = new THREE.Vector3(0, 1.4, -7);
+// 两种固定视角：跟随（导航）与越肩（瞄准感更强）
+const CAMERA_MODES = {
+  follow: { offset: new THREE.Vector3(0, 24, 26), look: new THREE.Vector3(0, 1.4, -7), fov: 52 },
+  shoulder: { offset: new THREE.Vector3(1.4, 4.6, 9.2), look: new THREE.Vector3(0, 1.6, -8.5), fov: 58 },
+};
 const camTarget = new THREE.Vector3();
 
 let toastTimer = 0;
+let killPopTimer = 0;
 
 // ============================================================
 // 启动
@@ -136,6 +175,7 @@ function init() {
   setupRenderer();
   setupScene();
   populateStory();
+  updateMetaDisplay();
   setupUI();
   setupInput();
   requestAnimationFrame(loop);
@@ -147,7 +187,7 @@ function setupRenderer() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.15;
+  renderer.toneMappingExposure = 1.12;
   renderer.shadowMap.enabled = !LOW_FX;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.id = 'game-canvas';
@@ -163,16 +203,13 @@ function setupRenderer() {
 
 function setupScene() {
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x050b14);
-  scene.fog = new THREE.FogExp2(0x050b14, 0.0055);
-
   camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 400);
   camera.position.set(0, 40, 60);
 
-  const hemi = new THREE.HemisphereLight(0x8fc7ff, 0x0b1018, 1.3);
+  const hemi = new THREE.HemisphereLight(0xd5efff, 0x516c7c, 1.85);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xcfe6ff, 2.4);
+  const sun = new THREE.DirectionalLight(0xfff0db, 3.2);
   sun.position.set(30, 60, 20);
   sun.castShadow = !LOW_FX;
   sun.shadow.mapSize.set(2048, 2048);
@@ -187,13 +224,13 @@ function setupScene() {
   sc.updateProjectionMatrix();
   scene.add(sun);
 
-  const fill = new THREE.DirectionalLight(0x3a5cff, 0.6);
+  const fill = new THREE.DirectionalLight(0x8fc7ff, 1.0);
   fill.position.set(-30, 30, -30);
   scene.add(fill);
 
   world = createWorld(scene);
   player = createPlayer(scene);
-  camTarget.copy(player.pos).add(CAM_LOOK_OFFSET);
+  camTarget.copy(player.pos).add(CAMERA_MODES[state.cameraMode].look);
 }
 
 function populateStory() {
@@ -219,7 +256,7 @@ function update(dt) {
   state.paused = state.shopOpen || state.mapOpen;
 
   if (!state.paused) {
-    world.update(dt);
+    world.update(dt, player.pos, state.cameraMode);
     updateEffects(dt);
   }
 
@@ -228,8 +265,15 @@ function update(dt) {
       state.time += dt;
       updatePlayer(dt);
       updateEnemies(dt);
+      updateSpawners(dt);
       updateProjectiles(dt);
       updatePickups(dt);
+
+      if (state.comboTimer > 0) {
+        state.comboTimer -= dt;
+        if (state.comboTimer <= 0) state.combo = 0;
+      }
+
       if (state.victoryTimer > 0) {
         state.victoryTimer -= dt;
         if (state.victoryTimer <= 0) showVictory();
@@ -242,6 +286,7 @@ function update(dt) {
 
   state.shake = Math.max(0, state.shake - dt * 2.4);
   updateCamera(dt);
+  updateEnemyLabelScales();
   syncHud();
   updateMapViews();
 }
@@ -255,6 +300,9 @@ function updatePlayer(dt) {
   p.fireCooldown = Math.max(0, p.fireCooldown - dt);
   p.ultimateCooldown = Math.max(0, p.ultimateCooldown - dt);
   p.dashCooldown = Math.max(0, p.dashCooldown - dt);
+  p.punchCooldown = Math.max(0, p.punchCooldown - dt);
+  p.punchTimer = Math.max(0, p.punchTimer - dt);
+  if (p.punchTimer <= 0) p.punchCombo = 0;
   p.hitFlash = Math.max(0, p.hitFlash - dt * 2.2);
   if (!p.alive) return;
 
@@ -290,10 +338,10 @@ function updatePlayer(dt) {
   }
   p.pos.y = 0;
 
-  // 普攻（按住左键可连续射击）
-  if (mouse.down && p.fireCooldown <= 0) fireBasic();
+  // 当前武器逻辑（射击、蓄力、换弹、拳击）
+  updateWeapons(dt);
 
-  // 蓝图箱：靠近自动开启（与基站的 E 键交互区分）
+  // 蓝图箱：靠近自动开启
   for (const crate of world.crates) {
     if (crate.opened) continue;
     if (dist2D(p.pos, crate.pos) < COMBAT.crateOpenRadius) openCrate(crate);
@@ -332,25 +380,303 @@ function tryDash() {
   p.dashCooldown = p.equipment.leg ? EQUIPMENT.leg.dashCooldown : COMBAT.dashCooldown;
   p.invuln = Math.max(p.invuln, 0.3);
   p.trailTimer = 0;
+  audio.play('dash');
 }
 
-function fireBasic() {
+// ============================================================
+// 武器系统
+// ============================================================
+function getActiveGunId() {
+  const slot = player.weapons.activeSlot;
+  if (slot === 'primary') return player.weapons.primary;
+  if (slot === 'secondary') return player.weapons.secondary;
+  return null;
+}
+
+function weaponLevel(weaponId) {
+  return player.weapons.levels[weaponId] || 1;
+}
+
+function weaponReloadTime(weaponId) {
+  const w = WEAPONS[weaponId];
+  const lvl = weaponLevel(weaponId);
+  return Math.max(0.35, w.reloadTime * (1 - ECONOMY.weaponReloadPerLevel * (lvl - 1)));
+}
+
+function weaponDamage(weaponId, chargeRatio = 1) {
+  const w = WEAPONS[weaponId];
+  const lvl = weaponLevel(weaponId);
+  const levelMult = 1 + ECONOMY.weaponDamagePerLevel * (lvl - 1);
+  const chargeMult = w.fireMode === 'charge' ? 0.6 + 0.4 * chargeRatio : 1;
+  return player.atk * w.damage * levelMult * chargeMult;
+}
+
+function cancelCharge() {
+  player.charging = false;
+  player.chargeTime = 0;
+}
+
+function cancelReload() {
+  player.reloadTimer = 0;
+  player.reloadWeapon = null;
+}
+
+function startReload() {
+  if (state.phase !== 'playing' || state.paused) return;
   const p = player;
-  p.fireCooldown = COMBAT.basicCooldown;
-  const dir = p.facing.clone().setY(0).normalize();
-  const mesh = createProjectileMesh(scene, p.equipment.arm ? 0xffb067 : 0x6fe8ff, 0.32, false);
-  mesh.position.set(p.pos.x + dir.x * 1.1, 1.5, p.pos.z + dir.z * 1.1);
-  projectiles.push({
-    mesh,
-    owner: 'player',
-    atk: p.atk,
-    radius: 0.36,
-    vel: dir.multiplyScalar(COMBAT.projectileSpeed),
-    life: COMBAT.projectileLife,
-    ultimate: false,
-    knockback: p.equipment.arm ? 1.8 : 0,
-    exploded: false,
-  });
+  const id = getActiveGunId();
+  if (!id) return;
+  if (p.reloadTimer > 0) return;
+  if ((p.weapons.ammo[id] ?? 0) >= WEAPON_DEFAULTS.magSize) return;
+  cancelCharge();
+  p.reloadWeapon = id;
+  p.reloadTimer = weaponReloadTime(id);
+  p.fireCooldown = Math.max(p.fireCooldown, 0.12);
+  audio.play('reload_start');
+}
+
+function switchWeaponSlot(slot) {
+  if (state.phase !== 'playing' || state.paused) return;
+  const p = player;
+  if (!['primary', 'secondary', 'melee'].includes(slot)) return;
+  if (p.weapons.activeSlot === slot) return;
+  if (slot !== 'melee') p.weapons.lastGunSlot = slot;
+  p.weapons.activeSlot = slot;
+  cancelCharge();
+  cancelReload();
+  p.fireCooldown = Math.max(p.fireCooldown, 0.12);
+  p.setWeaponVisual();
+  audio.play('weapon_switch');
+}
+
+function toggleMelee() {
+  if (state.phase !== 'playing' || state.paused) return;
+  const p = player;
+  if (p.weapons.activeSlot === 'melee') {
+    switchWeaponSlot(p.weapons.lastGunSlot || 'primary');
+  } else {
+    p.weapons.lastGunSlot = p.weapons.activeSlot;
+    switchWeaponSlot('melee');
+  }
+}
+
+function equipWeapon(id) {
+  const w = WEAPONS[id];
+  if (!w || !player.weapons.owned[id]) return;
+  const p = player;
+  const slot = w.slot;
+  if (p.weapons[slot] === id) return;
+  p.weapons[slot] = id;
+  if (p.weapons.activeSlot === slot) {
+    cancelCharge();
+    cancelReload();
+    p.fireCooldown = Math.max(p.fireCooldown, 0.15);
+  }
+  p.setWeaponVisual();
+  audio.play('weapon_switch');
+  showToast(`${w.name} 已装备到${slot === 'primary' ? '主武器' : '副武器'}栏位`, 1400);
+}
+
+function unlockWeapon(id) {
+  const w = WEAPONS[id];
+  if (!w || player.weapons.owned[id]) return;
+  if (player.crystals < ECONOMY.weaponUnlockCost || player.weaponCores < 1) return;
+  player.crystals -= ECONOMY.weaponUnlockCost;
+  player.weaponCores -= 1;
+  player.weapons.owned[id] = true;
+  player.weapons.ammo[id] = WEAPON_DEFAULTS.magSize;
+  equipWeapon(id);
+  audio.play('shop_buy');
+  showToast(`已解锁 ${w.name}`, 1600);
+  renderShop();
+  syncHud();
+}
+
+function upgradeWeapon(id) {
+  const w = WEAPONS[id];
+  if (!w || !player.weapons.owned[id]) return;
+  const lvl = weaponLevel(id);
+  if (lvl >= ECONOMY.weaponMaxLevel) return;
+  const cost = ECONOMY.weaponUpgradeCosts[lvl] || 0;
+  if (player.crystals < cost) return;
+  player.crystals -= cost;
+  player.weapons.levels[id] = lvl + 1;
+  audio.play('shop_upgrade');
+  showToast(`${w.name} 升级到 Lv.${lvl + 1}`, 1600);
+  renderShop();
+  syncHud();
+}
+
+function weaponAction(action, id) {
+  if (state.phase !== 'playing') return;
+  if (action === 'unlock') {
+    if (!player.weapons.owned[id]) unlockWeapon(id);
+  } else if (action === 'equip') {
+    equipWeapon(id);
+    renderShop();
+    syncHud();
+  } else if (action === 'upgrade') {
+    upgradeWeapon(id);
+  }
+}
+
+function tryFireGun(weaponId, chargeRatio = 1) {
+  if (state.phase !== 'playing' || state.paused) return false;
+  const p = player;
+  const w = WEAPONS[weaponId];
+  if (!w || p.fireCooldown > 0 || p.reloadTimer > 0) return false;
+  const ammo = p.weapons.ammo[weaponId] ?? 0;
+  if (ammo <= 0) {
+    audio.play('empty');
+    startReload();
+    return false;
+  }
+
+  const atkValue = weaponDamage(weaponId, chargeRatio);
+  const baseDir = p.facing.clone().setY(0).normalize();
+  const pellets = w.pellets || 1;
+  const spread = w.spread || 0;
+
+  for (let i = 0; i < pellets; i += 1) {
+    const angle = pellets > 1 ? (i - (pellets - 1) / 2) * spread : 0;
+    const dir = baseDir.clone().applyAxisAngle(yAxis, angle).normalize();
+    const mesh = createProjectileMesh(
+      scene,
+      w.color,
+      w.radius + (w.fireMode === 'charge' ? chargeRatio * 0.14 : 0),
+      false,
+    );
+    mesh.position.set(p.pos.x + dir.x * 1.1, 1.5, p.pos.z + dir.z * 1.1);
+    projectiles.push({
+      mesh,
+      owner: 'player',
+      atk: atkValue,
+      radius: w.radius,
+      vel: dir.multiplyScalar(w.speed),
+      life: w.life,
+      ultimate: false,
+      knockback: w.knockback || 0,
+      exploded: false,
+      pierceLeft: w.pierce || 0,
+      hitSet: new Set(),
+      homing: w.homing || 0,
+      speed: w.speed,
+      slow: w.slow || 0,
+      slowDuration: w.slowDuration || 0,
+      weaponId,
+    });
+  }
+
+  p.weapons.ammo[weaponId] = ammo - 1;
+  p.fireCooldown = w.cooldown;
+  if (w.fireMode === 'charge') {
+    spawnRing(p.pos, w.color, 2.2, 0.25);
+    state.shake = Math.max(state.shake, 0.18);
+  } else {
+    state.shake = Math.max(state.shake, 0.025);
+  }
+  audio.play(w.sfx);
+  if (p.weapons.ammo[weaponId] <= 0) startReload();
+  return true;
+}
+
+function updateWeapons(dt) {
+  const p = player;
+  if (p.reloadTimer > 0) {
+    p.reloadTimer -= dt;
+    if (p.reloadTimer <= 0) {
+      const id = p.reloadWeapon;
+      p.reloadTimer = 0;
+      p.reloadWeapon = null;
+      if (id) {
+        p.weapons.ammo[id] = WEAPON_DEFAULTS.magSize;
+        audio.play('reload_done');
+      }
+    }
+  }
+
+  const slot = p.weapons.activeSlot;
+  if (slot === 'melee') {
+    cancelCharge();
+    if (mouse.down) tryPunch();
+    return;
+  }
+
+  const id = getActiveGunId();
+  const w = WEAPONS[id];
+  if (!w) return;
+
+  if (p.reloadTimer > 0) {
+    cancelCharge();
+    return;
+  }
+
+  if (w.fireMode === 'charge') {
+    if (mouse.down) {
+      if ((p.weapons.ammo[id] ?? 0) <= 0) {
+        startReload();
+        return;
+      }
+      p.charging = true;
+      p.chargeTime = Math.min(w.chargeTime, p.chargeTime + dt);
+    } else if (p.charging) {
+      const ratio = clamp(p.chargeTime / w.chargeTime, 0, 1);
+      p.charging = false;
+      p.chargeTime = 0;
+      tryFireGun(id, ratio);
+    }
+  } else {
+    p.charging = false;
+    p.chargeTime = 0;
+    if (mouse.down) {
+      if (p.fireCooldown <= 0) tryFireGun(id);
+    }
+  }
+}
+
+function tryPunch() {
+  const p = player;
+  if (p.punchCooldown > 0) return;
+  const baseDir = p.facing.clone().setY(0).normalize();
+  if (p.punchTimer <= 0) p.punchCombo = 0;
+  const index = Math.min(p.punchCombo, MELEE.combos.length - 1);
+  const combo = MELEE.combos[index];
+  p.punchCombo = (index + 1) % MELEE.combos.length;
+  p.punchCooldown = MELEE.cooldown;
+  p.punchTimer = MELEE.resetTime;
+
+  const atk = p.atk * combo.mult * (p.equipment.arm ? MELEE.armBonus : 1);
+  const range = MELEE.range + (p.equipment.arm ? 0.2 : 0);
+  let hitAny = false;
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const dx = e.pos.x - p.pos.x;
+    const dz = e.pos.z - p.pos.z;
+    const d = Math.hypot(dx, dz) || 0.0001;
+    if (d > range + e.radius) continue;
+    const dot = (dx * baseDir.x + dz * baseDir.z) / d;
+    if (dot < MELEE.arcDot) continue;
+    damageEnemy(e, damageAfterDefense(atk, e.def), '拳击');
+    if (e.alive && !e.isBoss) {
+      e.pos.x += (dx / d) * combo.knockback;
+      e.pos.z += (dz / d) * combo.knockback;
+      resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
+    }
+    spawnHitParticles(new THREE.Vector3(e.pos.x, 1.4, e.pos.z), 0xffd08a, 7);
+    hitAny = true;
+  }
+  spawnRing(
+    { x: p.pos.x + baseDir.x * 1.3, z: p.pos.z + baseDir.z * 1.3 },
+    0xffc46b,
+    1.7,
+    0.22,
+  );
+  if (hitAny) {
+    audio.play('punch_hit');
+    state.shake = Math.max(state.shake, 0.18);
+  } else {
+    audio.play('punch_swing');
+  }
 }
 
 function tryUltimate() {
@@ -379,7 +705,8 @@ function tryUltimate() {
     exploded: false,
   });
   spawnRing(p.pos, 0xffa63d, 2.4, 0.35);
-  state.shake = Math.max(state.shake, 0.15);
+  state.shake = Math.max(state.shake, 0.2);
+  audio.play('ult');
   showToast('龙息弹！', 700);
 }
 
@@ -389,6 +716,9 @@ function tryUltimate() {
 function updateEnemies(dt) {
   for (const e of enemies) {
     if (!e.alive) continue;
+
+    if (e.slowTime > 0) e.slowTime = Math.max(0, e.slowTime - dt);
+    const slow = e.slowTime > 0 ? (e.slowFactor || 1) : 1;
 
     // 灼烧伤害：每 0.5 秒结算一次，无视防御
     if (e.burnTime > 0) {
@@ -401,7 +731,6 @@ function updateEnemies(dt) {
       }
     }
 
-    // 受击缩放反馈
     e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
     e.group.scale.setScalar(e.baseScale * (1 + e.hitFlash * 0.07));
 
@@ -410,7 +739,7 @@ function updateEnemies(dt) {
     const d = Math.max(0.001, Math.hypot(dx, dz));
 
     if (e.isBoss) {
-      updateBoss(e, dt, d, dx, dz);
+      updateBoss(e, dt, d, dx, dz, slow);
       continue;
     }
 
@@ -419,7 +748,7 @@ function updateEnemies(dt) {
       else continue;
     }
     if (!player.alive) continue;
-    if (d > 55) {
+    if (d > 58) {
       e.aggro = false;
       continue;
     }
@@ -430,18 +759,28 @@ function updateEnemies(dt) {
     const uz = dz / d;
 
     if (e.ranged) {
-      // 矩阵守卫：保持距离并射击
-      if (d > e.preferredRange + 2) moveEnemyDir(e, ux, uz, e.speed * dt);
-      else if (d < e.preferredRange - 2) moveEnemyDir(e, -ux, -uz, e.speed * dt);
-      else moveEnemyDir(e, -uz * e.strafeDir, ux * e.strafeDir, e.speed * 0.55 * dt);
+      if (e.burst) e.burstTimer -= dt;
+      let sp = e.speed * slow;
+      if (d > e.preferredRange + 2) moveEnemyDir(e, ux, uz, sp * dt);
+      else if (d < e.preferredRange - 2) moveEnemyDir(e, -ux, -uz, sp * dt);
+      else moveEnemyDir(e, -uz * e.strafeDir, ux * e.strafeDir, sp * 0.55 * dt);
 
-      if (e.attackTimer <= 0 && d < e.attackRange) {
+      if (e.burst && e.burstTimer <= 0 && d < e.attackRange) {
+        e.burstTimer = e.burstCooldown;
+        e.attackTimer = Math.max(e.attackTimer, 0.65);
+        fireEnemySpread(e, e.burstCount, e.burstSpread);
+      } else if (e.attackTimer <= 0 && d < e.attackRange) {
         e.attackTimer = e.attackCooldown;
         spawnEnemyProjectileDir(e, ux, uz, 0.9);
       }
     } else {
-      // 近战怪物：拾荒者与猎犬
-      let sp = e.speed;
+      let sp = e.speed * slow;
+      if (e.enrage && !e.enraged && e.hp <= e.maxHp * e.enrageThreshold) {
+        e.enraged = true;
+        spawnRing(e.pos, 0xff6b4a, 2.2, 0.4);
+      }
+      if (e.enraged) sp *= e.enrageSpeed;
+
       if (e.dasher) {
         e.dashTimer -= dt;
         if (e.dashing) {
@@ -454,10 +793,25 @@ function updateEnemies(dt) {
           e.dashTimer = 3.0;
         }
       }
+
+      if (e.leaper) {
+        e.leapTimer -= dt;
+        if (e.leaping) {
+          e.leapTime -= dt;
+          if (e.leapTime <= 0) e.leaping = false;
+          sp *= e.leapMultiplier;
+        } else if (e.leapTimer <= 0 && d > 3.5 && d < 12) {
+          e.leaping = true;
+          e.leapTime = e.leapDuration;
+          e.leapTimer = e.leapCooldown;
+        }
+      }
+
       if (d > e.attackRange * 0.85) moveEnemyDir(e, ux, uz, sp * dt);
       if (d <= e.attackRange && e.attackTimer <= 0) {
-        e.attackTimer = e.attackCooldown;
-        damagePlayer(damageAfterDefense(e.atk, player.def), e.name);
+        e.attackTimer = e.attackCooldown * (e.enraged ? e.enrageCooldown : 1);
+        const dmg = damageAfterDefense(e.atk, player.def);
+        damagePlayer(dmg, e.name);
         spawnRing(player.pos, 0xff5c6c, 1.8, 0.28);
         spawnHitParticles(new THREE.Vector3(player.pos.x, 1.6, player.pos.z), 0xff6b7a, 5);
         state.shake = Math.max(state.shake, 0.18);
@@ -473,13 +827,12 @@ function moveEnemyDir(e, dx, dz, distance) {
   e.pos.y = 0;
 }
 
-function updateBoss(e, dt, d, dx, dz) {
+function updateBoss(e, dt, d, dx, dz, slow = 1) {
   e.attackTimer -= dt;
   e.burstTimer -= dt;
 
   const inArena = player.alive && player.pos.z < world.bossZoneMinZ;
   if (!inArena) {
-    // 玩家离开 Boss 区：Boss 回到原位并缓慢回血，防止远程白嫖
     if (e.hp < e.maxHp) {
       e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.02 * dt);
     }
@@ -488,7 +841,7 @@ function updateBoss(e, dt, d, dx, dz) {
     const hd = Math.hypot(hdx, hdz);
     if (hd > 0.4) {
       e.group.rotation.y = Math.atan2(hdx, hdz);
-      moveEnemyDir(e, hdx / hd, hdz / hd, e.speed * 1.1 * dt);
+      moveEnemyDir(e, hdx / hd, hdz / hd, e.speed * 1.1 * slow * dt);
     }
     e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
     e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
@@ -498,7 +851,6 @@ function updateBoss(e, dt, d, dx, dz) {
 
   e.active = true;
 
-  // 三阶段：100%~60% / 60%~30% / 30% 以下
   const frac = e.hp / e.maxHp;
   const newPhase = frac < 0.3 ? 3 : frac < 0.6 ? 2 : 1;
   if (newPhase > e.phase) {
@@ -507,8 +859,8 @@ function updateBoss(e, dt, d, dx, dz) {
   }
 
   e.group.rotation.y = Math.atan2(dx, dz);
-  if (d > 11) moveEnemyDir(e, dx / d, dz / d, e.speed * (1 + 0.15 * (e.phase - 1)) * dt);
-  else if (d < 5) moveEnemyDir(e, -dx / d, -dz / d, e.speed * 0.7 * dt);
+  if (d > 11) moveEnemyDir(e, dx / d, dz / d, e.speed * (1 + 0.15 * (e.phase - 1)) * slow * dt);
+  else if (d < 5) moveEnemyDir(e, -dx / d, -dz / d, e.speed * 0.7 * slow * dt);
   e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
   e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
   e.pos.y = 0;
@@ -516,16 +868,16 @@ function updateBoss(e, dt, d, dx, dz) {
   if (e.attackTimer <= 0) {
     const rate = 1 + 0.15 * (e.phase - 1);
     if (d < 8.5) {
-      // 震荡范围攻击：先出现红圈预警，0.9 秒后结算
       e.attackTimer = e.attackCooldown / rate;
       const tx = e.pos.x;
       const tz = e.pos.z;
       telegraphCircle(tx, tz, 5.5, 0.9, () => {
         if (e.alive && player.alive && dist2D(player.pos, { x: tx, z: tz }) < 5.5 + 0.5) {
-          damagePlayer(damageAfterDefense(e.atk * 1.3, player.def), '重装机甲·震荡');
+          damagePlayer(damageAfterDefense(e.atk * 1.3, player.def), e.name);
         }
         spawnRing({ x: tx, z: tz }, 0xff5c6c, 5.5, 0.45);
         state.shake = Math.max(state.shake, 0.4);
+        audio.play('boss_slam');
         spawnHitParticles(new THREE.Vector3(tx, 0.6, tz), 0xff8a3d, 14);
       });
     } else {
@@ -544,6 +896,7 @@ function updateBoss(e, dt, d, dx, dz) {
 function onBossPhase(e) {
   showToast(`重装机甲进入第 ${e.phase} 阶段！`, 1600);
   state.shake = Math.max(state.shake, 0.5);
+  audio.play('boss_phase');
   spawnRing(e.pos, 0xff7a2f, 6, 0.6);
   fireEnemyRadial(e, e.phase === 3 ? 14 : 10);
   e.burstTimer = 6.0;
@@ -563,6 +916,7 @@ function spawnEnemyProjectileDir(e, dirx, dirz, factor) {
     knockback: 0,
     exploded: false,
   });
+  audio.play('enemy_shot');
 }
 
 function fireEnemySpread(e, count, spread) {
@@ -590,11 +944,34 @@ function updateProjectiles(dt) {
     const pr = projectiles[i];
     pr.life -= dt;
     const pos = pr.mesh.position;
+
+    if (pr.owner === 'player' && pr.homing) {
+      let best = null;
+      let bestDist = Infinity;
+      for (const e of enemies) {
+        if (!e.alive) continue;
+        if (pr.hitSet && pr.hitSet.has(e)) continue;
+        const d = dist2D(pos, e.pos);
+        if (d < bestDist && d < 30) {
+          best = e;
+          bestDist = d;
+        }
+      }
+      if (best) {
+        const desired = tmpVec.set(best.pos.x - pos.x, 0, best.pos.z - pos.z);
+        if (desired.lengthSq() > 0.001) {
+          desired.normalize().multiplyScalar(pr.speed || 30);
+          const turn = Math.min(1, (pr.homing || 4) * dt);
+          pr.vel.lerp(desired, turn);
+          if (pr.vel.lengthSq() > 0.0001) pr.vel.setLength(pr.speed || 30);
+        }
+      }
+    }
+
     pos.addScaledVector(pr.vel, dt);
 
     let dead = false;
 
-    // 越界 / 撞掩体 / 寿命耗尽
     if (pr.life <= 0) dead = true;
     if (Math.abs(pos.x) > 64 || Math.abs(pos.z) > 64) dead = true;
     if (pointInColliders(pos.x, pos.z, world.colliders, pr.radius)) dead = true;
@@ -602,24 +979,37 @@ function updateProjectiles(dt) {
     if (!dead && pr.owner === 'player') {
       for (const e of enemies) {
         if (!e.alive) continue;
+        if (pr.hitSet && pr.hitSet.has(e)) continue;
         const rr = e.radius + pr.radius + 0.35;
         if (dist2D(pos, e.pos) > rr) continue;
 
         if (pr.ultimate) {
           explodeUltimate(pr, pos);
-        } else {
-          damageEnemy(e, damageAfterDefense(pr.atk, e.def), '普攻');
-          if (pr.knockback && e.alive && !e.isBoss) {
-            const kd = tmpVec.copy(pr.vel).setY(0);
-            if (kd.lengthSq() > 0) kd.normalize();
-            e.pos.x += kd.x * pr.knockback;
-            e.pos.z += kd.z * pr.knockback;
-            resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
-          }
-          spawnHitParticles(new THREE.Vector3(pos.x, pos.y, pos.z), 0x6fe8ff, 6);
+          dead = true;
+          break;
         }
-        dead = true;
-        break;
+
+        damageEnemy(e, damageAfterDefense(pr.atk, e.def), '武器');
+        if (e.alive && pr.slow) {
+          e.slowTime = Math.max(e.slowTime, pr.slowDuration);
+          e.slowFactor = Math.min(e.slowFactor || 1, pr.slow);
+        }
+        if (e.alive && pr.knockback && !e.isBoss) {
+          const kd = tmpVec.copy(pr.vel).setY(0);
+          if (kd.lengthSq() > 0) kd.normalize();
+          e.pos.x += kd.x * pr.knockback;
+          e.pos.z += kd.z * pr.knockback;
+          resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
+        }
+        if (pr.hitSet) pr.hitSet.add(e);
+        spawnHitParticles(new THREE.Vector3(pos.x, pos.y, pos.z), 0x9fe8ff, 5);
+
+        if (pr.pierceLeft > 0) {
+          pr.pierceLeft -= 1;
+        } else {
+          dead = true;
+          break;
+        }
       }
     } else if (!dead && pr.owner === 'enemy') {
       if (player.alive && player.invuln <= 0 && dist2D(pos, player.pos) < COMBAT.playerRadius + pr.radius + 0.1) {
@@ -647,7 +1037,6 @@ function explodeUltimate(pr, pos) {
   spawnHitParticles(new THREE.Vector3(pos.x, 1.5, pos.z), 0xffb067, 22);
   state.shake = Math.max(state.shake, 0.35);
 
-  // 用副本遍历：击杀会让敌人组从场景中移除，但对象仍在数组里
   for (const e of [...enemies]) {
     if (!e.alive) continue;
     if (dist2D(center, e.pos) > radius + e.radius) continue;
@@ -691,7 +1080,9 @@ function damageEnemy(e, amount, source = '') {
   e.hitFlash = 1;
   if (!e.isBoss) e.bar.set(e.hp / e.maxHp);
 
-  const color = source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : '#e8f7ff';
+  if (source !== '灼烧' && source !== '测试') audio.play('hit');
+
+  const color = source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : source === '拳击' ? '#ffc46b' : '#e8f7ff';
   spawnFloatText(
     `${amount}`,
     new THREE.Vector3(e.pos.x, e.isBoss ? 7.2 : 2.9, e.pos.z),
@@ -702,23 +1093,61 @@ function damageEnemy(e, amount, source = '') {
   if (e.hp <= 0) killEnemy(e);
 }
 
+function formatReward(reward) {
+  if (!reward) return '';
+  const parts = [];
+  if (reward.crystals) parts.push(`${reward.crystals} 晶体`);
+  if (reward.blueprints) parts.push(`${reward.blueprints} 外骨骼蓝图`);
+  if (reward.weaponCores) parts.push(`${reward.weaponCores} 武器核心`);
+  if (reward.bossCores) parts.push(`${reward.bossCores} 首领核心`);
+  return parts.join(' + ');
+}
+
+function claimBounty(e) {
+  if (!e.bounty || state.bountyClaimed.has(e.name)) return null;
+  state.bountyClaimed.add(e.name);
+  const reward = e.isBoss
+    ? ECONOMY.bounty.boss
+    : e.elite
+      ? ECONOMY.bounty.elite
+      : ECONOMY.bounty.normal;
+  if (reward.crystals) player.crystals += reward.crystals;
+  if (reward.blueprints) player.blueprints += reward.blueprints;
+  if (reward.weaponCores) player.weaponCores += reward.weaponCores;
+  if (reward.bossCores) player.bossCores += reward.bossCores;
+  audio.play('shop_upgrade');
+  return reward;
+}
+
 function killEnemy(e) {
   if (!e.alive) return;
   e.alive = false;
   e.aggro = false;
   state.kills += 1;
 
+  state.combo = state.comboTimer > 0 ? state.combo + 1 : 1;
+  state.comboTimer = 4;
+  if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+
   e.bar.sprite.visible = false;
   scene.remove(e.group);
+  if (e.cage) {
+    e.cage.enemy = null;
+    e.cage.timer = e.cage.cooldown;
+  }
 
+  const rank = e.rank || (e.isBoss ? 4 : e.elite ? 3 : e.bounty ? 2 : 1);
+  const feedback = KILL_FEEDBACK[rank] || KILL_FEEDBACK[1];
   const isBoss = e.isBoss;
-  spawnRing(e.pos, isBoss ? 0xff7a2f : 0xff5c6c, isBoss ? 8 : 2.2, isBoss ? 0.9 : 0.45);
+  spawnRing(e.pos, isBoss ? 0xff7a2f : rank >= 3 ? 0xffb067 : 0xff5c6c, isBoss ? 8 : 2.2, isBoss ? 0.9 : 0.45);
   spawnHitParticles(
     new THREE.Vector3(e.pos.x, isBoss ? 2.5 : 1.3, e.pos.z),
     isBoss ? 0xffb067 : 0xff6b7a,
     isBoss ? 26 : 8,
   );
-  state.shake = Math.max(state.shake, isBoss ? 0.8 : 0.15);
+  state.shake = Math.max(state.shake, feedback.shake);
+  showKillPopup(rank);
+  audio.playKill(rank);
 
   const beforeLevel = player.level;
   gainXp(e.xp);
@@ -726,34 +1155,38 @@ function killEnemy(e) {
 
   if (isBoss) {
     player.crystals += e.crystals;
+    const reward = claimBounty(e);
     player.invuln = Math.max(player.invuln, 5);
     state.victoryTimer = 2.4;
     neutralizeEnemyProjectiles();
     if (boss === e) boss.active = false;
     showToast(
       leveled
-        ? `击败 ${e.name}！回收矩阵核心，等级提升到 Lv.${player.level}`
-        : `击败 ${e.name}！回收矩阵核心`,
+        ? `击败 ${e.name}！回收矩阵核心，等级提升到 Lv.${player.level}${reward ? '，悬赏奖励已发放' : ''}`
+        : `击败 ${e.name}！回收矩阵核心${reward ? '，悬赏奖励已发放' : ''}`,
       3200,
     );
   } else {
     spawnCrystalPickups(e.pos, e.crystals);
-    if (e.elite) spawnBlueprintPickup(e.pos);
-    showToast(
-      `${e.name} 已击败，获得 ${e.xp} 经验`
-        + (leveled ? ` · 等级提升到 Lv.${player.level}` : '')
-        + (e.elite ? ' · 掉落外骨骼蓝图' : ''),
-      1800,
-    );
+    if (e.elite) spawnPickup('core', e.pos, ECONOMY.eliteCoreDrop);
+    const reward = claimBounty(e);
+    let text = `${e.name} 已击败，获得 ${e.xp} 经验`;
+    if (reward) text += ` · 悬赏：${formatReward(reward)}`;
+    if (e.elite) text += ' · 掉落武器核心';
+    if (leveled) text += ` · 等级提升到 Lv.${player.level}`;
+    showToast(text, 1900);
   }
 }
 
 function damagePlayer(amount, source) {
   const p = player;
   if (!p.alive || p.invuln > 0) return;
+  const actual = Math.min(p.hp, amount);
   p.hp = Math.max(0, p.hp - amount);
+  state.damageTaken += actual;
   p.hitFlash = 1;
   state.shake = Math.max(state.shake, 0.22);
+  audio.play('hurt');
 
   spawnFloatText(
     `-${amount}`,
@@ -786,18 +1219,71 @@ function gainXp(amount) {
     );
     spawnHitParticles(new THREE.Vector3(p.pos.x, 1.5, p.pos.z), 0xffe066, 14);
     state.shake = Math.max(state.shake, 0.18);
-  }
-
-  if (gained >= 2) {
-    showToast(`等级连升！现在是 Lv.${p.level}，生命上限 ${p.maxHp}，攻击 ${p.atk}`, 2400);
+    audio.play('shop_upgrade');
   }
   return gained;
 }
 
 // ============================================================
+// 刷怪笼
+// ============================================================
+function resetSpawners() {
+  for (const cage of world.spawners) {
+    cage.enemy = null;
+    cage.nameIndex = 0;
+    cage.timer = SPAWNER_RULES.initialDelay + Math.random() * 1.2;
+  }
+}
+
+function updateSpawners(dt) {
+  if (!player.alive || state.victoryTimer > 0) return;
+  for (const cage of world.spawners) {
+    if (cage.enemy && !cage.enemy.alive) {
+      cage.enemy = null;
+    }
+    if (cage.enemy) continue;
+    if (dist2D(player.pos, cage.pos) > SPAWNER_RULES.activateRadius) continue;
+    cage.timer -= dt;
+    if (cage.timer <= 0) spawnFromCage(cage);
+  }
+}
+
+function spawnFromCage(cage) {
+  if (!cage.names || cage.names.length === 0) return;
+  if (cage.enemy && cage.enemy.alive) return;
+  const name = cage.names[cage.nameIndex % cage.names.length];
+  cage.nameIndex += 1;
+  const enemy = createEnemy(scene, {
+    type: cage.type,
+    x: cage.spawnPos.x,
+    z: cage.spawnPos.z,
+    elite: Boolean(cage.elite),
+    name,
+    bounty: false,
+    cage,
+  });
+  enemies.push(enemy);
+  cage.enemy = enemy;
+  spawnRing(cage.spawnPos, cage.area === 'elite' ? 0xff8a3d : 0x9d86ff, 2.1, 0.5);
+  spawnHitParticles(
+    new THREE.Vector3(cage.spawnPos.x, 1.6, cage.spawnPos.z),
+    cage.area === 'elite' ? 0xffb067 : 0xb6a5ff,
+    12,
+  );
+  audio.play('spawn');
+}
+
+// ============================================================
 // 掉落物与补给箱
 // ============================================================
+function spawnPickup(type, pos, value = 1) {
+  const group = createPickupMesh(scene, type);
+  group.position.set(pos.x, 0, pos.z);
+  pickups.push({ group, pos: group.position, type, value, age: 0, life: 60 });
+}
+
 function spawnCrystalPickups(pos, total) {
+  if (!total || total <= 0) return;
   const count = Math.max(1, Math.min(5, Math.round(total / 40)));
   const base = Math.floor(total / count);
   for (let i = 0; i < count; i += 1) {
@@ -808,12 +1294,6 @@ function spawnCrystalPickups(pos, total) {
     group.position.set(pos.x + Math.cos(angle) * r, 0, pos.z + Math.sin(angle) * r);
     pickups.push({ group, pos: group.position, type: 'crystal', value, age: 0, life: 60 });
   }
-}
-
-function spawnBlueprintPickup(pos) {
-  const group = createPickupMesh(scene, 'blueprint');
-  group.position.set(pos.x, 0, pos.z);
-  pickups.push({ group, pos: group.position, type: 'blueprint', value: 1, age: 0, life: 60 });
 }
 
 function updatePickups(dt) {
@@ -842,22 +1322,51 @@ function updatePickups(dt) {
 }
 
 function collectPickup(pk) {
-  if (pk.type === 'crystal') {
-    player.crystals += pk.value;
-    spawnFloatText(
-      `+${pk.value} 晶体`,
-      new THREE.Vector3(pk.pos.x, 1.6, pk.pos.z),
-      '#7fe9ff',
-    );
-  } else {
-    player.blueprints += pk.value;
-    showToast('获得外骨骼蓝图 ×1', 1300);
-    spawnFloatText(
-      '+1 蓝图',
-      new THREE.Vector3(pk.pos.x, 1.8, pk.pos.z),
-      '#ffe066',
-      true,
-    );
+  switch (pk.type) {
+    case 'crystal':
+      player.crystals += pk.value;
+      spawnFloatText(
+        `+${pk.value} 晶体`,
+        new THREE.Vector3(pk.pos.x, 1.6, pk.pos.z),
+        '#7fe9ff',
+      );
+      audio.play('pickup_crystal');
+      break;
+    case 'blueprint':
+      player.blueprints += pk.value;
+      showToast('获得外骨骼蓝图 ×' + pk.value, 1300);
+      spawnFloatText(
+        `+${pk.value} 蓝图`,
+        new THREE.Vector3(pk.pos.x, 1.8, pk.pos.z),
+        '#ffe066',
+        true,
+      );
+      audio.play('pickup_blueprint');
+      break;
+    case 'core':
+      player.weaponCores += pk.value;
+      showToast('获得武器核心 ×' + pk.value, 1300);
+      spawnFloatText(
+        `+${pk.value} 武器核心`,
+        new THREE.Vector3(pk.pos.x, 1.9, pk.pos.z),
+        '#d8b4ff',
+        true,
+      );
+      audio.play('pickup_core');
+      break;
+    case 'boss':
+      player.bossCores += pk.value;
+      showToast('获得首领核心 ×' + pk.value, 1600);
+      spawnFloatText(
+        `+${pk.value} 首领核心`,
+        new THREE.Vector3(pk.pos.x, 1.9, pk.pos.z),
+        '#ff8a99',
+        true,
+      );
+      audio.play('pickup_core');
+      break;
+    default:
+      break;
   }
 }
 
@@ -873,15 +1382,20 @@ function openCrate(crate) {
   world.setCrateOpen(crate, true);
   player.crystals += crate.crystals;
   player.blueprints += crate.blueprints;
+  if (crate.weaponCores) player.weaponCores += crate.weaponCores;
   spawnRing(crate.pos, 0x7fe9ff, 3, 0.6);
   spawnHitParticles(new THREE.Vector3(crate.pos.x, 1.2, crate.pos.z), 0x7fe9ff, 12);
   spawnFloatText(
-    `+${crate.crystals} 晶体 / +${crate.blueprints} 蓝图`,
+    `+${crate.crystals} 晶体 / +${crate.blueprints} 蓝图${crate.weaponCores ? ` / +${crate.weaponCores} 核心` : ''}`,
     new THREE.Vector3(crate.pos.x, 2.8, crate.pos.z),
     '#7fe9ff',
     true,
   );
-  showToast(`已开启 ${crate.name}：晶体 +${crate.crystals}，外骨骼蓝图 +${crate.blueprints}`, 1800);
+  showToast(
+    `已开启 ${crate.name}：晶体 +${crate.crystals}，外骨骼蓝图 +${crate.blueprints}${crate.weaponCores ? `，武器核心 +${crate.weaponCores}` : ''}`,
+    1800,
+  );
+  audio.play('pickup_blueprint');
 }
 
 // ============================================================
@@ -893,6 +1407,10 @@ function onPlayerDeath() {
   p.alive = false;
   p.hp = 0;
   state.deaths += 1;
+  state.combo = 0;
+  state.comboTimer = 0;
+  cancelCharge();
+  cancelReload();
 
   spawnRing(p.pos, 0xff4d6d, 4, 0.8);
   spawnHitParticles(new THREE.Vector3(p.pos.x, 1.4, p.pos.z), 0xff6b7a, 18);
@@ -900,6 +1418,7 @@ function onPlayerDeath() {
   neutralizeEnemyProjectiles();
   if (boss) boss.active = false;
   mouse.down = false;
+  audio.play('death');
 
   if (p.beacon > 0) {
     p.beacon -= 1;
@@ -926,6 +1445,9 @@ function respawnPlayer() {
   p.dashCooldown = 0;
   p.fireCooldown = 0;
   p.ultimateCooldown = 0;
+  p.punchCooldown = 0;
+  cancelCharge();
+  cancelReload();
   dom.death.classList.add('hidden');
 
   clearEnemyProjectiles();
@@ -937,7 +1459,58 @@ function respawnPlayer() {
   }
 
   snapCamera();
+  audio.play('recall');
   showToast('召回成功：已部署至矩阵基站，获得 3.5 秒无敌。', 2600);
+}
+
+function computeRating() {
+  const timeScore = EVALUATION.time.find((t) => state.time <= t.max)?.score ?? 0;
+  const damageRatio = player.maxHp > 0 ? state.damageTaken / player.maxHp : 0;
+  const damageScore = EVALUATION.damage.find((d) => damageRatio <= d.max)?.score ?? 0;
+  const comboScore = EVALUATION.combo.find((c) => state.maxCombo >= c.min)?.score ?? 0;
+  const total = timeScore + damageScore + comboScore;
+  const grade = EVALUATION.grades.find((g) => total >= g.min)?.grade ?? 'C';
+  return {
+    total, grade, timeScore, damageScore, comboScore, damageRatio,
+  };
+}
+
+function ratingMarkup(rating, isVictory) {
+  const bonus = ECONOMY.gradeSupply[rating.grade] || { crystals: 0, weaponCores: 0 };
+  let tip;
+  if (!isVictory) {
+    tip = '失败不发放下一局补给。';
+  } else if (bonus.crystals || bonus.weaponCores) {
+    const parts = [];
+    if (bonus.crystals) parts.push(`${bonus.crystals} 晶体`);
+    if (bonus.weaponCores) parts.push(`${bonus.weaponCores} 武器核心`);
+    tip = `下一局初始补给：${parts.join(' + ')}`;
+  } else {
+    tip = '本局没有额外初始补给，继续提升评级吧。';
+  }
+  return `
+    <div class="rating-main">
+      <span class="rating-grade">${rating.grade}</span>
+      <span class="rating-caption">回收评级 · 总分 ${rating.total} / 100</span>
+    </div>
+    <div class="rating-breakdown">
+      <span>用时 <b>${rating.timeScore}</b> / 40</span>
+      <span>受伤 <b>${rating.damageScore}</b> / 30</span>
+      <span>最高连杀 <b>${rating.comboScore}</b> / 30</span>
+    </div>
+    <div class="rating-tip">${tip}</div>
+  `;
+}
+
+function applyVictoryMeta(rating) {
+  const meta = loadMeta();
+  const supply = ECONOMY.gradeSupply[rating.grade] || { crystals: 0, weaponCores: 0 };
+  meta.nextCrystals = (meta.nextCrystals || 0) + supply.crystals;
+  meta.nextCores = (meta.nextCores || 0) + supply.weaponCores;
+  if (isBetterGrade(rating.grade, meta.bestGrade)) meta.bestGrade = rating.grade;
+  if (meta.bestTime == null || state.time < meta.bestTime) meta.bestTime = state.time;
+  saveMeta(meta);
+  updateMetaDisplay();
 }
 
 function showVictory() {
@@ -945,33 +1518,50 @@ function showVictory() {
   state.phase = 'victory';
   keys.clear();
   mouse.down = false;
+  cancelCharge();
   dom.toast.classList.remove('show');
+  const rating = computeRating();
+  applyVictoryMeta(rating);
   dom.victoryStory.textContent = STORY.ending;
+  dom.victoryRating.innerHTML = ratingMarkup(rating, true);
   dom.victoryStats.innerHTML = statsMarkup();
   dom.victory.classList.remove('hidden');
+  dom.killPop.classList.remove('show');
+  audio.play('victory');
 }
 
 function showDefeat() {
   state.phase = 'defeat';
   keys.clear();
   mouse.down = false;
+  cancelCharge();
   dom.toast.classList.remove('show');
+  const rating = computeRating();
+  dom.defeatRating.innerHTML = ratingMarkup(rating, false);
   dom.defeatStats.innerHTML = statsMarkup();
   dom.defeat.classList.remove('hidden');
+  dom.killPop.classList.remove('show');
+  audio.play('defeat');
+}
+
+function formatTime(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  const mm = String(Math.floor(total / 60)).padStart(2, '0');
+  const ss = String(total % 60).padStart(2, '0');
+  return `${mm}:${ss}`;
 }
 
 function statsMarkup() {
-  const total = Math.floor(state.time);
-  const mm = String(Math.floor(total / 60)).padStart(2, '0');
-  const ss = String(total % 60).padStart(2, '0');
   const equipped = Object.values(player.equipment).filter(Boolean).length;
   const rows = [
-    ['用时', `${mm}:${ss}`],
+    ['用时', formatTime(state.time)],
     ['等级', `Lv.${player.level}`],
     ['击败', `${state.kills}`],
     ['晶体', `${player.crystals}`],
     ['装备', `${equipped} / 3`],
+    ['武器核心', `${player.weaponCores}`],
     ['阵亡', `${state.deaths}`],
+    ['首领核心', `${player.bossCores}`],
   ];
   return rows
     .map(([k, v]) => `<div class="stat-cell"><span>${k}</span><b>${v}</b></div>`)
@@ -979,15 +1569,34 @@ function statsMarkup() {
 }
 
 function startGame() {
+  audio.unlock();
   clearDynamics();
   world.resetCrates();
   player.reset();
-  spawnEnemies();
+  resetSpawners();
+
+  // 领取上一局评价 S/A 的初始补给（轻量本地存档）
+  const meta = loadMeta();
+  const bonusCrystals = Math.max(0, meta.nextCrystals || 0);
+  const bonusCores = Math.max(0, meta.nextCores || 0);
+  if (bonusCrystals > 0) player.crystals += bonusCrystals;
+  if (bonusCores > 0) player.weaponCores += bonusCores;
+  if (bonusCrystals > 0 || bonusCores > 0) {
+    meta.nextCrystals = 0;
+    meta.nextCores = 0;
+    saveMeta(meta);
+    updateMetaDisplay();
+  }
 
   state.phase = 'playing';
   state.time = 0;
   state.kills = 0;
   state.deaths = 0;
+  state.damageTaken = 0;
+  state.combo = 0;
+  state.comboTimer = 0;
+  state.maxCombo = 0;
+  state.bountyClaimed = new Set();
   state.shake = 0;
   state.shopOpen = false;
   state.mapOpen = false;
@@ -995,6 +1604,7 @@ function startGame() {
   state.respawnTimer = 0;
   state.victoryTimer = 0;
   state.nearBase = false;
+  state.shopTab = 'gear';
 
   keys.clear();
   mouse.down = false;
@@ -1007,11 +1617,18 @@ function startGame() {
   dom.death.classList.add('hidden');
   dom.victory.classList.add('hidden');
   dom.defeat.classList.add('hidden');
+  dom.killPop.classList.remove('show');
   dom.hud.classList.remove('hidden');
 
+  spawnEnemies();
   snapCamera();
   syncHud();
-  showToast('任务开始：搜集晶体与蓝图，前往北侧 Boss 区。', 3000);
+
+  const supplyText = (bonusCrystals > 0 || bonusCores > 0)
+    ? `（已领取上局补给：${bonusCrystals > 0 ? `${bonusCrystals} 晶体` : ''}${bonusCrystals > 0 && bonusCores > 0 ? ' + ' : ''}${bonusCores > 0 ? `${bonusCores} 武器核心` : ''}）`
+    : '';
+  showToast(`任务开始：搜集晶体与蓝图，前往北侧 Boss 区。${supplyText}`, 3000);
+  audio.play('ui');
 }
 
 function spawnEnemies() {
@@ -1044,6 +1661,7 @@ function clearDynamics() {
   effects.length = 0;
   boss = null;
   dom.floatLayer.innerHTML = '';
+  dom.killPop.classList.remove('show');
 }
 
 // ============================================================
@@ -1177,13 +1795,19 @@ function updateCamera(dt) {
     return;
   }
 
-  const desired = tmpVec.copy(player.pos).add(CAM_OFFSET).clone();
+  const mode = CAMERA_MODES[state.cameraMode] || CAMERA_MODES.follow;
+  const desired = tmpVec.copy(player.pos).add(mode.offset).clone();
   camera.position.lerp(desired, 1 - Math.exp(-dt * 5.5));
 
   camTarget.lerp(
-    new THREE.Vector3().copy(player.pos).add(CAM_LOOK_OFFSET),
+    new THREE.Vector3().copy(player.pos).add(mode.look),
     1 - Math.exp(-dt * 7),
   );
+
+  if (Math.abs(camera.fov - mode.fov) > 0.01) {
+    camera.fov += (mode.fov - camera.fov) * (1 - Math.exp(-dt * 6));
+    camera.updateProjectionMatrix();
+  }
 
   if (state.shake > 0) {
     camera.position.x += (Math.random() - 0.5) * state.shake * 2.2;
@@ -1194,9 +1818,47 @@ function updateCamera(dt) {
 }
 
 function snapCamera() {
-  camera.position.copy(player.pos).add(CAM_OFFSET);
-  camTarget.copy(player.pos).add(CAM_LOOK_OFFSET);
+  const mode = CAMERA_MODES[state.cameraMode] || CAMERA_MODES.follow;
+  camera.position.copy(player.pos).add(mode.offset);
+  camTarget.copy(player.pos).add(mode.look);
+  camera.fov = mode.fov;
+  camera.updateProjectionMatrix();
   camera.lookAt(camTarget);
+}
+
+/**
+ * 越肩视角会把敌人拉得很近，若名字/血条保持固定世界尺寸会大得遮挡画面。
+ * 这里按“屏幕像素上限”反推缩放，远距离不变、近距离缩小；越肩视角下 HUD 仍可读。
+ */
+function updateEnemyLabelScales() {
+  if (!enemies.length) return;
+  const viewportH = renderer.domElement.clientHeight || window.innerHeight || 900;
+  const fovFactor = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const groupScale = e.group.scale.y || 1;
+    const dist = Math.max(1.5, camera.position.distanceTo(tmpVec.set(e.pos.x, e.height + 1.2, e.pos.z)));
+
+    const namePx = e.isBoss ? 60 : e.elite ? 42 : e.bounty ? 38 : 32;
+    const nameWorld = (namePx * fovFactor * dist) / viewportH;
+    const nameK = Math.min(1, nameWorld / Math.max(0.001, e.nameTagBaseHeight * groupScale));
+    e.nameTag.scale.set(e.nameTagBaseWidth * nameK, e.nameTagBaseHeight * nameK, 1);
+
+    if (e.bar.sprite.visible) {
+      const barPx = e.isBoss ? 130 : e.elite ? 85 : 68;
+      const barWorld = (barPx * fovFactor * dist) / viewportH;
+      const barK = Math.min(1, barWorld / Math.max(0.001, e.barBaseWidth * groupScale));
+      e.bar.sprite.scale.set(e.barBaseWidth * barK, e.barBaseHeight * barK, 1);
+    }
+  }
+}
+
+function toggleCamera() {
+  if (state.phase !== 'playing' || state.paused) return;
+  state.cameraMode = state.cameraMode === 'follow' ? 'shoulder' : 'follow';
+  audio.play('camera');
+  syncHud();
 }
 
 function syncHud() {
@@ -1213,6 +1875,7 @@ function syncHud() {
   dom.spdText.textContent = `速度 ${p.speed.toFixed(1)}`;
   dom.crystalCount.textContent = `${p.crystals}`;
   dom.blueprintCount.textContent = `${p.blueprints}`;
+  dom.weaponCoreCount.textContent = `${p.weaponCores}`;
   dom.beaconCount.textContent = `${p.beacon}`;
 
   dom.equipArm.classList.toggle('owned', p.equipment.arm);
@@ -1220,8 +1883,37 @@ function syncHud() {
   dom.equipLeg.classList.toggle('owned', p.equipment.leg);
 
   dom.hudStats.classList.toggle('low-hp', p.hp / p.maxHp < 0.3);
+  dom.cameraModeLabel.textContent = state.cameraMode === 'follow' ? '跟随' : '越肩';
+  dom.soundBtn.textContent = audio.muted ? '音效：关' : '音效：开';
 
-  // 技能冷却
+  // 武器栏
+  const primary = WEAPONS[p.weapons.primary];
+  const secondary = WEAPONS[p.weapons.secondary];
+  dom.weaponPrimaryName.textContent = primary?.name || '—';
+  dom.weaponSecondaryName.textContent = secondary?.name || '—';
+  dom.weaponPrimaryAmmo.textContent = formatAmmo(p.weapons.primary);
+  dom.weaponSecondaryAmmo.textContent = formatAmmo(p.weapons.secondary);
+  dom.weaponPrimary.classList.toggle('active', p.weapons.activeSlot === 'primary');
+  dom.weaponSecondary.classList.toggle('active', p.weapons.activeSlot === 'secondary');
+  dom.weaponMelee.classList.toggle('active', p.weapons.activeSlot === 'melee');
+  dom.weaponMeleeLabel.textContent = p.weapons.activeSlot === 'melee' ? '左键拳击' : '收起';
+
+  let status = '';
+  if (p.reloadTimer > 0) {
+    status = `换弹中 ${p.reloadTimer.toFixed(1)}s`;
+  } else if (p.weapons.activeSlot === 'melee') {
+    status = '左键拳击 · 三连击';
+  } else {
+    const activeId = getActiveGunId();
+    const activeWeapon = WEAPONS[activeId];
+    if (activeWeapon?.fireMode === 'charge') {
+      status = p.charging
+        ? `蓄力 ${Math.round((p.chargeTime / activeWeapon.chargeTime) * 100)}%`
+        : '按住左键蓄力 · 松开射击';
+    }
+  }
+  dom.weaponStatus.textContent = status;
+
   dom.dashSkill.classList.toggle('ready', p.dashCooldown <= 0);
   dom.dashCd.textContent = p.dashCooldown > 0 ? `${p.dashCooldown.toFixed(1)}s` : '就绪';
 
@@ -1232,34 +1924,43 @@ function syncHud() {
     ? '未解锁'
     : p.ultimateCooldown > 0 ? `${p.ultimateCooldown.toFixed(1)}s` : '就绪';
 
-  // Boss 血条
   const bossVisible = Boolean(boss && boss.alive && boss.active);
   dom.bossBar.classList.toggle('hidden', !bossVisible);
   if (bossVisible) {
+    dom.bossName.textContent = boss.name;
     dom.bossFill.style.width = `${clamp(boss.hp / boss.maxHp, 0, 1) * 100}%`;
     dom.bossPhase.textContent = `阶段 ${boss.phase} / 3`;
     dom.bossBar.dataset.phase = `${boss.phase}`;
   }
 
-  // 交互提示
   const showPrompt = state.phase === 'playing' && !state.paused && state.nearBase;
   dom.prompt.classList.toggle('hidden', !showPrompt);
 
-  // 受伤红晕
   dom.hurt.style.opacity = `${(p.hitFlash * 0.55).toFixed(2)}`;
 
-  // 死亡倒计时
   if (state.phase === 'dead') {
     dom.deathCount.textContent = Math.max(0, state.respawnTimer).toFixed(1);
   }
 
-  // 准星显示状态
   document.body.classList.toggle('playing', state.phase === 'playing' && !state.paused);
+}
+
+function formatAmmo(id) {
+  const p = player;
+  if (p.reloadWeapon === id && p.reloadTimer > 0) {
+    return `换弹 ${p.reloadTimer.toFixed(1)}s`;
+  }
+  return `${p.weapons.ammo[id] ?? 0} / ${WEAPON_DEFAULTS.magSize}`;
 }
 
 function updateMapViews() {
   if (state.phase === 'menu') return;
-  const data = { player, enemies, crates: world.crates };
+  const data = {
+    player,
+    enemies,
+    crates: world.crates,
+    spawners: world.spawners,
+  };
   drawMap(dom.minimap, data, false);
   if (state.mapOpen) drawMap(dom.bigMap, data, true);
 }
@@ -1272,6 +1973,7 @@ function openShop() {
   state.shopOpen = true;
   keys.clear();
   mouse.down = false;
+  cancelCharge();
   renderShop();
   dom.shop.classList.remove('hidden');
 }
@@ -1287,6 +1989,8 @@ function openMap() {
   state.mapOpen = true;
   keys.clear();
   mouse.down = false;
+  cancelCharge();
+  renderBountyList();
   dom.mapOverlay.classList.remove('hidden');
 }
 
@@ -1314,34 +2018,87 @@ function renderShop() {
   dom.shopRes.innerHTML = `
     <span>纳米晶体 <b>${player.crystals}</b></span>
     <span>外骨骼蓝图 <b>${player.blueprints}</b></span>
-    <span>召回信标 <b>${player.beacon}</b></span>
+    <span>武器核心 <b>${player.weaponCores}</b></span>
+    <span>首领核心 <b>${player.bossCores}</b></span>
   `;
 
-  dom.shopList.innerHTML = '';
-  for (const [key, item] of Object.entries(EQUIPMENT)) {
-    const owned = player.equipment[key];
-    const canBuy = !owned && player.crystals >= item.cost && player.blueprints >= 1;
-
-    const row = document.createElement('div');
-    row.className = `shop-item${owned ? ' owned' : ''}`;
-    row.innerHTML = `
-      <div class="shop-icon icon-${key}"></div>
-      <div class="shop-info">
-        <div class="shop-name">${item.name}${owned ? ' <span class="shop-tag">已装备</span>' : ''}</div>
-        <div class="shop-desc">${item.desc}</div>
-      </div>
-      <button class="btn buy" data-part="${key}" ${canBuy ? '' : 'disabled'}>
-        ${owned ? '已拥有' : `${item.cost} 晶体 + 1 蓝图`}
-      </button>
-    `;
-    dom.shopList.appendChild(row);
-  }
-
-  dom.shopList.querySelectorAll('button[data-part]').forEach((btn) => {
-    btn.addEventListener('click', () => buyPart(btn.dataset.part));
+  dom.shopTabs.querySelectorAll('button[data-tab]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === state.shopTab);
   });
 
-  dom.healBtn.disabled = player.hp >= player.maxHp || player.crystals < 60;
+  dom.shopList.innerHTML = '';
+
+  if (state.shopTab === 'gear') {
+    dom.healBtn.classList.remove('hidden');
+    dom.shopHint.textContent = '集齐臂甲 / 胸甲 / 腿甲后解锁「龙息弹」（Q）。';
+    dom.healBtn.textContent = `修复 ${ECONOMY.healAmount} 生命 · ${ECONOMY.healCost} 晶体`;
+
+    for (const [key, item] of Object.entries(EQUIPMENT)) {
+      const owned = player.equipment[key];
+      const canBuy = !owned && player.crystals >= item.cost && player.blueprints >= 1;
+      const row = document.createElement('div');
+      row.className = `shop-item${owned ? ' owned' : ''}`;
+      row.innerHTML = `
+        <div class="shop-icon icon-${key}"></div>
+        <div class="shop-info">
+          <div class="shop-name">${item.name}${owned ? ' <span class="shop-tag">已装备</span>' : ''}</div>
+          <div class="shop-desc">${item.desc}</div>
+        </div>
+        <button class="btn buy" data-part="${key}" ${canBuy ? '' : 'disabled'}>
+          ${owned ? '已拥有' : `${item.cost} 晶体 + 1 蓝图`}
+        </button>
+      `;
+      dom.shopList.appendChild(row);
+    }
+
+    dom.shopList.querySelectorAll('button[data-part]').forEach((btn) => {
+      btn.addEventListener('click', () => buyPart(btn.dataset.part));
+    });
+    dom.healBtn.disabled = player.hp >= player.maxHp || player.crystals < ECONOMY.healCost;
+  } else {
+    dom.healBtn.classList.add('hidden');
+    dom.shopHint.textContent = '解锁需要武器核心；升级消耗晶体。1 主武器 · 2 副武器 · 4 收枪拳击。';
+
+    for (const [id, w] of Object.entries(WEAPONS)) {
+      const owned = Boolean(player.weapons.owned[id]);
+      const lvl = weaponLevel(id);
+      const equipped = (w.slot === 'primary' ? player.weapons.primary : player.weapons.secondary) === id;
+      const unlockOk = player.crystals >= ECONOMY.weaponUnlockCost && player.weaponCores >= 1;
+      const upgradeCost = ECONOMY.weaponUpgradeCosts[lvl] || 0;
+      const upgradeOk = owned && lvl < ECONOMY.weaponMaxLevel && player.crystals >= upgradeCost;
+      const buttons = [];
+
+      if (!owned) {
+        buttons.push(`<button class="btn buy" data-action="unlock" data-weapon="${id}" ${unlockOk ? '' : 'disabled'}>解锁 · ${ECONOMY.weaponUnlockCost} 晶体 + 1 核心</button>`);
+      } else {
+        if (!equipped) buttons.push(`<button class="btn buy" data-action="equip" data-weapon="${id}">装备</button>`);
+        if (lvl < ECONOMY.weaponMaxLevel) {
+          buttons.push(`<button class="btn buy" data-action="upgrade" data-weapon="${id}" ${upgradeOk ? '' : 'disabled'}>升级 Lv.${lvl + 1} · ${upgradeCost} 晶体</button>`);
+        } else {
+          buttons.push('<span class="shop-tag">已满级</span>');
+        }
+      }
+
+      const hex = `#${w.color.toString(16).padStart(6, '0')}`;
+      const slotLabel = w.slot === 'primary' ? '主武器' : '副武器';
+      const damage = w.damage * (1 + ECONOMY.weaponDamagePerLevel * (lvl - 1));
+      const row = document.createElement('div');
+      row.className = `shop-item${equipped && owned ? ' owned' : ''}`;
+      row.innerHTML = `
+        <div class="shop-icon" style="background: radial-gradient(circle at 35% 30%, #ffffff, ${hex} 45%, #0d2233)"></div>
+        <div class="shop-info">
+          <div class="shop-name">${w.name}<span class="shop-level">Lv.${lvl}</span>${equipped && owned ? ' <span class="shop-tag">已装备</span>' : ''}</div>
+          <div class="shop-desc">${slotLabel} · ${w.desc}<br>弹夹 ${WEAPON_DEFAULTS.magSize} · 伤害倍率 ×${damage.toFixed(2)}</div>
+        </div>
+        <div class="shop-buttons">${buttons.join('')}</div>
+      `;
+      dom.shopList.appendChild(row);
+    }
+
+    dom.shopList.querySelectorAll('button[data-action]').forEach((btn) => {
+      btn.addEventListener('click', () => weaponAction(btn.dataset.action, btn.dataset.weapon));
+    });
+  }
 }
 
 function buyPart(key) {
@@ -1357,6 +2114,7 @@ function buyPart(key) {
   player.setEquipmentVisuals();
 
   const all = player.equipment.arm && player.equipment.chest && player.equipment.leg;
+  audio.play('shop_buy');
   showToast(
     all
       ? `已装备 ${item.name}！三件集齐，按 Q 释放「龙息弹」。`
@@ -1378,11 +2136,12 @@ function buyPart(key) {
 
 function healAtBase() {
   if (state.phase !== 'playing') return;
-  if (player.crystals < 60 || player.hp >= player.maxHp) return;
-  player.crystals -= 60;
+  if (player.crystals < ECONOMY.healCost || player.hp >= player.maxHp) return;
+  player.crystals -= ECONOMY.healCost;
   const before = player.hp;
-  player.hp = Math.min(player.maxHp, player.hp + 40);
+  player.hp = Math.min(player.maxHp, player.hp + ECONOMY.healAmount);
   const healed = Math.round(player.hp - before);
+  audio.play('shop_heal');
   showToast(`基质修复：生命 +${healed}`, 1200);
   spawnFloatText(
     `+${healed}`,
@@ -1393,9 +2152,41 @@ function healAtBase() {
   syncHud();
 }
 
+function renderBountyList() {
+  const items = SPAWNS.filter((s) => s.bounty).map((s) => {
+    const typeName = s.type === 'boss' ? 'Boss' : ENEMY_TYPES[s.type]?.name || s.type;
+    const typeLabel = s.elite ? `精英${typeName}` : typeName;
+    let reward;
+    if (s.type === 'boss') reward = '200 晶体 + 首领核心';
+    else if (s.elite) reward = '100 晶体 + 外骨骼蓝图 + 武器核心';
+    else reward = '50 晶体';
+    const done = state.bountyClaimed.has(s.name);
+    return `<div class="bounty-item${done ? ' done' : ''}">
+      <span class="bounty-name">${s.name}<small>${typeLabel}</small></span>
+      <span class="bounty-reward">${done ? '已领取' : reward}</span>
+    </div>`;
+  });
+  dom.bountyList.innerHTML = items.join('');
+}
+
 // ============================================================
-// 浮动文字与提示
+// 击杀“掉”字、浮动文字与提示
 // ============================================================
+function showKillPopup(rank) {
+  const tier = KILL_FEEDBACK[rank] || KILL_FEEDBACK[1];
+  const el = dom.killPop;
+  el.style.setProperty('--pop-size', tier.size);
+  el.style.setProperty('--pop-ms', `${tier.duration}ms`);
+  el.style.setProperty('--pop-color', tier.color);
+  el.style.setProperty('--pop-glow', tier.glow);
+  el.classList.remove('show');
+  // 强制重排以重新播放动画
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(killPopTimer);
+  killPopTimer = setTimeout(() => el.classList.remove('show'), tier.duration + 120);
+}
+
 function spawnFloatText(text, worldPos, color = '#e8f7ff', big = false) {
   const v = tmpVec.copy(worldPos).project(camera);
   if (v.z > 1 || v.z < -1) return;
@@ -1417,6 +2208,16 @@ function showToast(text, ms = 1800) {
   toastTimer = setTimeout(() => dom.toast.classList.remove('show'), ms);
 }
 
+function updateMetaDisplay() {
+  const meta = loadMeta();
+  dom.bestGrade.textContent = meta.bestGrade || '—';
+  dom.bestTime.textContent = meta.bestTime == null ? '—' : formatTime(meta.bestTime);
+  const parts = [];
+  if (meta.nextCrystals) parts.push(`${meta.nextCrystals} 晶体`);
+  if (meta.nextCores) parts.push(`${meta.nextCores} 武器核心`);
+  dom.nextSupply.textContent = parts.length ? parts.join(' + ') : '无';
+}
+
 // ============================================================
 // 输入
 // ============================================================
@@ -1427,7 +2228,6 @@ function setupInput() {
     }
     if (e.repeat) return;
 
-    // 开始界面可用回车/空格开始
     if (state.phase === 'menu' && (e.code === 'Enter' || e.code === 'Space')) {
       startGame();
       return;
@@ -1439,6 +2239,11 @@ function setupInput() {
     else if (e.code === 'KeyM') toggleMap();
     else if (e.code === 'KeyQ') tryUltimate();
     else if (e.code === 'Space') tryDash();
+    else if (e.code === 'KeyC') toggleCamera();
+    else if (e.code === 'KeyR') startReload();
+    else if (e.code === 'Digit1' || e.code === 'Numpad1') switchWeaponSlot('primary');
+    else if (e.code === 'Digit2' || e.code === 'Numpad2') switchWeaponSlot('secondary');
+    else if (e.code === 'Digit4' || e.code === 'Numpad4') toggleMelee();
     else if (e.code === 'Escape') {
       if (state.shopOpen) closeShop();
       else if (state.mapOpen) closeMap();
@@ -1457,6 +2262,7 @@ function setupInput() {
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
+    audio.unlock();
     if (e.button === 0) mouse.down = true;
   });
   window.addEventListener('mouseup', (e) => {
@@ -1465,11 +2271,13 @@ function setupInput() {
   window.addEventListener('blur', () => {
     keys.clear();
     mouse.down = false;
+    cancelCharge();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       keys.clear();
       mouse.down = false;
+      cancelCharge();
     }
   });
 }
@@ -1478,29 +2286,58 @@ function setupInput() {
 // UI 事件绑定
 // ============================================================
 function setupUI() {
-  dom.startBtn.addEventListener('click', startGame);
+  dom.startBtn.addEventListener('click', () => {
+    audio.unlock();
+    startGame();
+  });
   dom.shopClose.addEventListener('click', closeShop);
   dom.mapClose.addEventListener('click', closeMap);
   dom.healBtn.addEventListener('click', healAtBase);
   document.querySelectorAll('.restart-btn').forEach((btn) => {
-    btn.addEventListener('click', startGame);
+    btn.addEventListener('click', () => {
+      audio.unlock();
+      startGame();
+    });
   });
 
   dom.minimap.addEventListener('click', () => {
     if (state.phase === 'playing') openMap();
   });
+
+  dom.shopTabs.querySelectorAll('button[data-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.shopTab = btn.dataset.tab;
+      audio.play('ui');
+      renderShop();
+    });
+  });
+
+  dom.soundBtn.addEventListener('click', () => {
+    audio.unlock();
+    const muted = audio.toggleMute();
+    dom.soundBtn.textContent = muted ? '音效：关' : '音效：开';
+    if (!muted) audio.play('ui');
+  });
+
+  dom.clearMetaBtn.addEventListener('click', () => {
+    clearMeta();
+    updateMetaDisplay();
+    audio.play('ui');
+    showToast('本地存档已清除。', 1600);
+  });
 }
 
-// 只读调试入口：供自动化测试 / 答辩现场检查状态使用，不参与游戏逻辑
+// 调试入口：供自动化测试 / 答辩现场检查状态使用，不参与正常游戏逻辑
 window.__MATRIX_HUNT__ = {
   get state() { return state; },
   get player() { return player; },
   get enemies() { return enemies; },
   get boss() { return boss; },
   get world() { return world; },
+  get camera() { return camera; },
   get projectiles() { return projectiles; },
   get pickups() { return pickups; },
-  // 自动化测试钩子：只能在控制台/测试脚本中调用
+  get audio() { return audio; },
   debug: {
     damagePlayer: (n) => damagePlayer(n, '测试'),
     teleport: (x, z) => { player.pos.set(x, 0, z); },
@@ -1508,9 +2345,17 @@ window.__MATRIX_HUNT__ = {
       const e = enemies[index];
       if (e) damageEnemy(e, n, '测试');
     },
-    addResources: (crystals, blueprints) => {
+    addResources: (crystals, blueprints, weaponCores = 0, bossCores = 0) => {
       player.crystals += crystals;
       player.blueprints += blueprints;
+      player.weaponCores += weaponCores;
+      player.bossCores += bossCores;
+    },
+    equipWeapon: (id) => equipWeapon(id),
+    switchWeapon: (slot) => switchWeaponSlot(slot),
+    cancelCharge: () => cancelCharge(),
+    clearAllEnemies: () => {
+      for (const e of enemies) if (e.alive) killEnemy(e);
     },
   },
 };

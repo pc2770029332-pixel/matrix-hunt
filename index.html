@@ -18,7 +18,7 @@
     <div class="start-card">
       <div class="kicker">智慧能源专业 · 项目一「游戏设计与开发」 · 3D 可玩原型</div>
       <h1>矩阵追猎<span>零号协议</span></h1>
-      <p class="sub">灵感来自《和平精英》极限追猎 · 单关卡 3D 可玩 · 严格对照课程游戏板块</p>
+      <p class="sub">未来能源基地 · 双视角 · 三主武器/两副武器 · 刷怪笼 · 悬赏与评价系统</p>
 
       <div class="story" id="story-list"></div>
 
@@ -27,25 +27,31 @@
           <h3>通关目标</h3>
           <ul>
             <li>在矩阵基站用「纳米晶体 + 外骨骼蓝图」制造三件外骨骼</li>
-            <li>击败 3 种普通敌人与精英守卫，获取经验并升级</li>
-            <li>进入北侧 Boss 区，击败「重装机甲·零号」并回收矩阵核心</li>
-            <li>阵亡时消耗 1 枚召回信标，3 秒后在基站重新部署</li>
+            <li>在西侧小怪区、东侧精英区刷晶体与武器核心，悬赏目标首杀有额外奖励</li>
+            <li>升级主/副武器，击败 3 种普通敌人、精英守卫与「重装机甲·零号」</li>
+            <li>阵亡时消耗 1 枚召回信标，3 秒后在基站重新部署；评价 S/A 会给下一局初始补给</li>
           </ul>
         </div>
         <div class="panel start-controls">
           <h3>操作</h3>
           <ul>
-            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</li>
-            <li><kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 射击</li>
-            <li><kbd>空格</kbd> 冲刺（腿甲强化）</li>
-            <li><kbd>Q</kbd> 龙息弹（集齐三件外骨骼）</li>
-            <li><kbd>E</kbd> 矩阵基站 · <kbd>M</kbd> 地图</li>
+            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 攻击</li>
+            <li><kbd>1</kbd> 主武器 · <kbd>2</kbd> 副武器 · <kbd>4</kbd> 收枪/拳击 · <kbd>R</kbd> 换弹</li>
+            <li><kbd>C</kbd> 切换跟随/越肩视角 · <kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹</li>
+            <li><kbd>E</kbd> 矩阵基站 · <kbd>M</kbd> 地图/悬赏名册</li>
           </ul>
         </div>
       </div>
 
-      <button id="start-btn" class="btn primary big">开始回收</button>
-      <p class="fineprint">素材全部由代码生成 · 引擎 Three.js r160（MIT） · 离线可运行 · 建议使用桌面键鼠</p>
+      <div id="start-meta" class="start-meta panel">
+        <span>最佳评级 <b id="best-grade">—</b></span>
+        <span>最佳用时 <b id="best-time">—</b></span>
+        <span>下局初始补给 <b id="next-supply">无</b></span>
+        <button id="clear-meta-btn" class="btn ghost small" type="button">清除本地存档</button>
+      </div>
+
+      <button id="start-btn" class="btn primary big" type="button">开始回收</button>
+      <p class="fineprint">v2 网页版 · 素材与音效均由代码生成 · 引擎 Three.js r160（MIT） · 建议桌面键鼠</p>
     </div>
   </div>
 
@@ -54,7 +60,10 @@
     <div id="hud-stats" class="panel glass">
       <div class="hud-head">
         <span class="hud-name">回收员 · 岚</span>
-        <span id="level-chip" class="chip">Lv.1</span>
+        <span class="hud-right">
+          <span id="level-chip" class="chip">Lv.1</span>
+          <button id="sound-btn" class="btn ghost small sound-btn" type="button" title="音效开/关">音效：开</button>
+        </span>
       </div>
       <div class="bar-row">
         <span class="bar-label">生命</span>
@@ -74,6 +83,7 @@
       <div class="res-row">
         <span>晶体 <b id="crystal-count">0</b></span>
         <span>蓝图 <b id="blueprint-count">0</b></span>
+        <span>武器核心 <b id="weapon-core-count">0</b></span>
         <span>召回信标 <b id="beacon-count">1</b></span>
       </div>
       <div class="equip-row">
@@ -98,9 +108,36 @@
 
     <div id="controls-hint" class="panel glass">
       <b>操作</b>
-      <span><kbd>WASD</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 射击</span>
+      <span><kbd>WASD</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 攻击</span>
+      <span><kbd>1</kbd>/<kbd>2</kbd> 主/副武器 · <kbd>4</kbd> 收枪拳击 · <kbd>R</kbd> 换弹</span>
       <span><kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹 · <kbd>E</kbd> 基站 · <kbd>M</kbd> 地图</span>
+      <span class="hint-footer"><kbd>C</kbd> 视角：<b id="camera-mode">跟随</b></span>
     </div>
+
+    <div id="weapon-bar">
+      <div class="weapon-slot active" id="weapon-primary">
+        <span class="weapon-key">1</span>
+        <span class="weapon-text">
+          <span class="weapon-name" id="weapon-primary-name">脉冲步枪</span>
+          <span class="weapon-ammo" id="weapon-primary-ammo">41 / 41</span>
+        </span>
+      </div>
+      <div class="weapon-slot" id="weapon-secondary">
+        <span class="weapon-key">2</span>
+        <span class="weapon-text">
+          <span class="weapon-name" id="weapon-secondary-name">追踪手枪</span>
+          <span class="weapon-ammo" id="weapon-secondary-ammo">41 / 41</span>
+        </span>
+      </div>
+      <div class="weapon-slot" id="weapon-melee">
+        <span class="weapon-key">4</span>
+        <span class="weapon-text">
+          <span class="weapon-name">拳击</span>
+          <span class="weapon-ammo" id="weapon-melee-label">收起</span>
+        </span>
+      </div>
+    </div>
+    <div id="weapon-status"></div>
 
     <div id="skill-bar">
       <div class="skill ready" id="dash-skill">
@@ -126,19 +163,23 @@
           <div class="kicker">MATRIX BASE</div>
           <h2>矩阵基站</h2>
         </div>
-        <button id="shop-close" class="btn ghost">关闭 <kbd>E</kbd></button>
+        <button id="shop-close" class="btn ghost" type="button">关闭 <kbd>E</kbd></button>
       </div>
-      <p class="modal-sub">用纳米晶体与外骨骼蓝图强化外骨骼。属性变化会立即显示在左上角，并实际影响下一场战斗。</p>
+      <p class="modal-sub">用纳米晶体、外骨骼蓝图与武器核心强化外骨骼和武器；属性变化会立即显示在左上角。</p>
+      <div id="shop-tabs" class="shop-tabs">
+        <button class="btn tab active" data-tab="gear" type="button">外骨骼</button>
+        <button class="btn tab" data-tab="weapons" type="button">武器</button>
+      </div>
       <div id="shop-res" class="shop-res"></div>
       <div id="shop-list" class="shop-list"></div>
       <div class="shop-foot">
-        <button id="heal-btn" class="btn ghost">修复 40 生命 · 60 晶体</button>
-        <span class="shop-hint">集齐臂甲 / 胸甲 / 腿甲后解锁「龙息弹」（Q）。</span>
+        <button id="heal-btn" class="btn ghost" type="button">修复 40 生命 · 80 晶体</button>
+        <span class="shop-hint" id="shop-hint">集齐臂甲 / 胸甲 / 腿甲后解锁「龙息弹」（Q）。</span>
       </div>
     </div>
   </div>
 
-  <!-- ============ 全图 ============ -->
+  <!-- ============ 全图与悬赏名册 ============ -->
   <div id="map-screen" class="overlay hidden">
     <div class="modal map-modal">
       <div class="modal-head">
@@ -146,7 +187,7 @@
           <div class="kicker">SECTOR MAP</div>
           <h2>禁区地图</h2>
         </div>
-        <button id="map-close" class="btn ghost">关闭 <kbd>M</kbd></button>
+        <button id="map-close" class="btn ghost" type="button">关闭 <kbd>M</kbd></button>
       </div>
       <div class="map-wrap">
         <canvas id="big-map" width="1100" height="1100"></canvas>
@@ -157,8 +198,13 @@
         <span><i class="dot elite"></i>精英</span>
         <span><i class="dot boss"></i>Boss</span>
         <span><i class="dot crate"></i>补给箱</span>
+        <span><i class="dot spawner"></i>刷怪笼</span>
         <span><i class="line main"></i>主路线</span>
         <span><i class="line side"></i>支线</span>
+      </div>
+      <div class="bounty-panel">
+        <div class="bounty-head">悬赏名册 <span>首次击杀触发</span></div>
+        <div id="bounty-list" class="bounty-list"></div>
       </div>
     </div>
   </div>
@@ -179,9 +225,10 @@
       <div class="kicker">MISSION COMPLETE</div>
       <h2>矩阵核心回收成功</h2>
       <p id="victory-story" class="result-story"></p>
+      <div id="victory-rating" class="rating-panel"></div>
       <div id="victory-stats" class="stat-grid"></div>
       <div class="result-actions">
-        <button class="btn primary big restart-btn">再次挑战</button>
+        <button class="btn primary big restart-btn" type="button">再次挑战</button>
       </div>
     </div>
   </div>
@@ -192,9 +239,10 @@
       <div class="kicker">MISSION FAILED</div>
       <h2>回收失败</h2>
       <p class="result-story">召回信标已经耗尽，岚倒在了禁区中。整理这次的经验，再试一次。</p>
+      <div id="defeat-rating" class="rating-panel"></div>
       <div id="defeat-stats" class="stat-grid"></div>
       <div class="result-actions">
-        <button class="btn primary big restart-btn">重新挑战</button>
+        <button class="btn primary big restart-btn" type="button">重新挑战</button>
       </div>
     </div>
   </div>
@@ -202,6 +250,7 @@
   <!-- ============ 浮动层与提示 ============ -->
   <div id="hurt-vignette"></div>
   <div id="float-layer"></div>
+  <div id="kill-pop" aria-hidden="true">掉</div>
   <div id="crosshair"></div>
   <div id="toast"></div>
 

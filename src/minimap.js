@@ -103,6 +103,33 @@ export function drawMap(canvas, data, big = false) {
     ctx.strokeRect(tx(c.x) - s / 2, ty(c.z) - s / 2, s, s);
   }
 
+  // 刷怪笼（小怪区紫色 / 精英区橙色）
+  if (data.spawners) {
+    for (const cage of data.spawners) {
+      const cx = tx(cage.x);
+      const cy = ty(cage.z);
+      const s = Math.max(5, k * 1.8);
+      ctx.fillStyle = cage.area === 'elite' ? '#ff8a3d' : '#9d86ff';
+      ctx.strokeStyle = 'rgba(3,10,18,0.9)';
+      ctx.lineWidth = Math.max(1, W * 0.002);
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - s);
+      ctx.lineTo(cx + s, cy);
+      ctx.lineTo(cx, cy + s);
+      ctx.lineTo(cx - s, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      if (big) {
+        ctx.font = font(W * 0.014);
+        ctx.fillStyle = cage.area === 'elite' ? '#ffd4b0' : '#d9d0ff';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillText('笼', cx, cy + s + 2);
+      }
+    }
+  }
+
   // 敌人
   for (const e of data.enemies) {
     if (!e.alive) continue;

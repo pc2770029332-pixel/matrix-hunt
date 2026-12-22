@@ -1,4 +1,7 @@
 // 额外验证：把一只拾荒者放到玩家正前方，用真实鼠标射击并击杀，确认命中/伤害/经验链路。
+import { mkdir, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
 const PORT = '9222';
 const URL = 'http://127.0.0.1:4173/?lowfx=1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -57,5 +60,10 @@ await send('Input.dispatchMouseEvent', {
 });
 console.log('result:', result);
 console.log('errors:', errors.length ? errors : '无');
+await mkdir(resolve(process.cwd(), 'shots'), { recursive: true });
+await writeFile(
+  resolve(process.cwd(), 'shots', 'combat-check-result.json'),
+  JSON.stringify({ result, errors }, null, 2),
+);
 ws.close();
 if (!result || result.alive) process.exitCode = 1;

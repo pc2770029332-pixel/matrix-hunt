@@ -1,6 +1,22 @@
 import * as THREE from 'three';
-import { PLAYER_BASE, LEVEL, EQUIPMENT, ENEMY_TYPES } from './config.js';
+import {
+  PLAYER_BASE, LEVEL, EQUIPMENT, ENEMY_TYPES, WEAPONS, WEAPON_DEFAULTS,
+} from './config.js';
 import { makeHealthBar, makeLabelSprite } from './helpers.js';
+
+/** 每局开局时的武器状态：默认拥有脉冲步枪 + 追踪手枪，其余武器需在基地解锁 */
+function makeWeaponState() {
+  const ids = Object.keys(WEAPONS);
+  return {
+    owned: Object.fromEntries(ids.map((id) => [id, Boolean(WEAPONS[id].startOwned)])),
+    levels: Object.fromEntries(ids.map((id) => [id, 1])),
+    ammo: Object.fromEntries(ids.map((id) => [id, WEAPON_DEFAULTS.magSize])),
+    primary: WEAPON_DEFAULTS.primary,
+    secondary: WEAPON_DEFAULTS.secondary,
+    activeSlot: 'primary',
+    lastGunSlot: 'primary',
+  };
+}
 
 // ---------- 通用材质与工具 ----------
 function bodyMat(color, opts = {}) {
@@ -74,10 +90,12 @@ export function createPlayer(scene) {
   for (const sx of [-0.72, 0.72]) {
     addBox(group, 0.3, 0.95, 0.32, sx, 1.65, 0, suit);
   }
-  addBox(group, 0.2, 0.2, 1.2, 0.76, 1.5, 0.5, suit);
+  const weaponGroup = new THREE.Group();
+  addBox(weaponGroup, 0.2, 0.2, 1.2, 0.76, 1.5, 0.5, suit);
   const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), visor);
   muzzle.position.set(0.76, 1.5, 1.12);
-  group.add(muzzle);
+  weaponGroup.add(muzzle);
+  group.add(weaponGroup);
 
   // 三件外骨骼的外观（默认隐藏，装备后显示）
   const chestArmor = addBox(group, 1.18, 0.85, 0.82, 0, 1.72, 0, chestGlow);
@@ -122,7 +140,17 @@ export function createPlayer(scene) {
     speed: PLAYER_BASE.speed,
     crystals: 0,
     blueprints: 0,
+    weaponCores: 0,
+    bossCores: 0,
     equipment: { arm: false, chest: false, leg: false },
+    weapons: makeWeaponState(),
+    reloadTimer: 0,
+    reloadWeapon: null,
+    charging: false,
+    chargeTime: 0,
+    punchCooldown: 0,
+    punchCombo: 0,
+    punchTimer: 0,
     beacon: 1,
     alive: true,
     invuln: 0,
@@ -135,7 +163,7 @@ export function createPlayer(scene) {
     facing: new THREE.Vector3(0, 0, -1),
     hitFlash: 0,
     trailTimer: 0,
-    parts: { chestArmor, armArmors, legArmors, ring },
+    parts: { chestArmor, armArmors, legArmors, ring, weapon: weaponGroup, muzzle },
   };
 
   /** 升到下一级所需经验 */
@@ -176,7 +204,17 @@ export function createPlayer(scene) {
     this.xp = 0;
     this.crystals = 0;
     this.blueprints = 0;
+    this.weaponCores = 0;
+    this.bossCores = 0;
     this.equipment = { arm: false, chest: false, leg: false };
+    this.weapons = makeWeaponState();
+    this.reloadTimer = 0;
+    this.reloadWeapon = null;
+    this.charging = false;
+    this.chargeTime = 0;
+    this.punchCooldown = 0;
+    this.punchCombo = 0;
+    this.punchTimer = 0;
     this.beacon = 1;
     this.alive = true;
     this.invuln = 0;
@@ -194,7 +232,13 @@ export function createPlayer(scene) {
     this.pos.set(0, 0, 48);
     this.facing.set(0, 0, -1);
     this.group.rotation.y = Math.PI;
+    this.parts.weapon.visible = true;
     this.setEquipmentVisuals();
+  };
+
+  /** 切换收枪/持枪时显示或隐藏步枪模型 */
+  player.setWeaponVisual = function setWeaponVisual() {
+    this.parts.weapon.visible = this.weapons.activeSlot !== 'melee';
   };
 
   return player;
@@ -344,7 +388,10 @@ export function createEnemy(scene, spawn) {
 
   const isBoss = spawn.type === 'boss';
   const elite = Boolean(spawn.elite) && !isBoss;
+  const bounty = Boolean(spawn.bounty);
+  const rank = isBoss ? 4 : elite ? 3 : bounty ? 2 : 1;
   const scale = isBoss ? 0.95 : elite ? 1.32 : 1;
+  const enemyName = spawn.name || def.name;
 
   const group = new THREE.Group();
   if (spawn.type === 'scavenger') buildScavenger(group);
@@ -354,17 +401,25 @@ export function createEnemy(scene, spawn) {
 
   setShadows(group);
 
-  // 精英与 Boss 的额外标识
-  if (elite) {
-    const tag = makeLabelSprite('精英', { height: 0.9, border: 'rgba(255,209,102,0.8)', fontSize: 48 });
-    tag.position.set(0, def.height + 1.3, 0);
-    group.add(tag);
-  }
-  if (isBoss) {
-    const tag = makeLabelSprite(def.name, { height: 1.7, border: 'rgba(255,77,109,0.85)', fontSize: 60 });
-    tag.position.set(0, def.height + 1.6, 0);
-    group.add(tag);
-  }
+  // 头顶专属称呼：颜色/高度按普通、悬赏、精英、Boss 分档
+  const nameStyles = {
+    1: { color: '#e8f7ff', border: 'rgba(127,201,255,0.55)', height: 0.85 },
+    2: { color: '#fff2b3', border: 'rgba(255,209,102,0.78)', height: 0.95 },
+    3: { color: '#ffe4b0', border: 'rgba(255,176,102,0.85)', height: 1.02 },
+    4: { color: '#ffdbe0', border: 'rgba(255,77,109,0.88)', height: 1.45 },
+  };
+  const nameStyle = nameStyles[rank];
+  const nameTag = makeLabelSprite(enemyName, {
+    height: nameStyle.height,
+    border: nameStyle.border,
+    color: nameStyle.color,
+    fontSize: rank === 4 ? 60 : 48,
+    paddingX: 20,
+    paddingY: 8,
+    background: 'rgba(5,14,24,0.78)',
+  });
+  nameTag.position.set(0, def.height + (isBoss ? 1.85 : elite ? 1.5 : 1.15), 0);
+  group.add(nameTag);
 
   // 血条（Boss 同时显示在顶部 HUD，这里隐藏 3D 血条）
   const bar = makeHealthBar(isBoss ? 4.4 : elite ? 2.4 : 1.7, isBoss ? 0.32 : 0.2);
@@ -377,24 +432,31 @@ export function createEnemy(scene, spawn) {
   if (isBoss) group.rotation.y = 0;
   scene.add(group);
 
-  const hp = Math.round(def.hp * (elite ? 2.2 : 1));
+  // 悬赏目标（固定命名怪）比普通副本略强；Boss 不额外乘算
+  const bountyHp = bounty && !isBoss ? 1.2 : 1;
+  const bountyAtk = bounty && !isBoss ? 1.12 : 1;
+  const bountyXp = bounty && !isBoss ? 1.4 : 1;
+  const bountyCrystals = bounty && !isBoss ? 1.5 : 1;
+  const hp = Math.round(def.hp * (elite ? 2.2 : 1) * bountyHp);
   const enemy = {
     key: spawn.type,
     type: spawn.type,
-    name: elite ? `精英·${def.name}` : def.name,
+    name: enemyName,
     isBoss,
     elite,
+    bounty,
+    rank,
     group,
     pos: group.position,
     home: { x: spawn.x, z: spawn.z },
     hp,
     maxHp: hp,
-    atk: Math.round(def.atk * (elite ? 1.35 : 1)),
+    atk: Math.round(def.atk * (elite ? 1.35 : 1) * bountyAtk),
     def: def.def + (elite ? 2 : 0),
     speed: def.speed,
     radius: def.radius * (elite ? 1.2 : 1),
-    xp: Math.round(def.xp * (elite ? 2.2 : 1)),
-    crystals: Math.round(def.crystals * (elite ? 2.2 : 1)),
+    xp: Math.round(def.xp * (elite ? 2.2 : 1) * bountyXp),
+    crystals: Math.round(def.crystals * (elite ? 2.2 : 1) * bountyCrystals),
     aggroRange: def.aggroRange,
     attackRange: def.attackRange,
     attackCooldown: def.attackCooldown,
@@ -402,23 +464,47 @@ export function createEnemy(scene, spawn) {
     ranged: Boolean(def.ranged),
     dasher: Boolean(def.dasher),
     dashMultiplier: def.dashMultiplier || 1,
+    leaper: Boolean(def.leaper),
+    leapMultiplier: def.leapMultiplier || 1,
+    leapCooldown: def.leapCooldown || 4,
+    leapDuration: def.leapDuration || 0.4,
+    burst: Boolean(def.burst),
+    burstCount: def.burstCount || 3,
+    burstSpread: def.burstSpread || 0.2,
+    burstCooldown: def.burstCooldown || 5.5,
+    enrage: Boolean(def.enrage),
+    enrageThreshold: def.enrageThreshold || 0.4,
+    enrageSpeed: def.enrageSpeed || 1.3,
+    enrageCooldown: def.enrageCooldown || 0.8,
     height: def.height,
     baseScale: scale,
     bar,
+    barBaseWidth: bar.sprite.scale.x,
+    barBaseHeight: bar.sprite.scale.y,
+    nameTag,
+    nameTagBaseWidth: nameTag.scale.x,
+    nameTagBaseHeight: nameTag.scale.y,
     attackTimer: isBoss ? 2.2 : 0.6 + Math.random() * 0.9,
     dashTimer: 1.2 + Math.random() * 1.8,
     dashTime: 0,
     dashing: false,
+    leapTimer: 1.5 + Math.random() * 1.5,
+    leaping: false,
+    leapTime: 0,
+    burstTimer: isBoss ? 5 : 2.5 + Math.random() * 2.0,
     strafeDir: Math.random() < 0.5 ? 1 : -1,
     aggro: false,
     active: false,
     phase: 1,
-    burstTimer: 5,
     hitFlash: 0,
     burnTime: 0,
     burnDps: 0,
     burnTick: 0,
+    slowTime: 0,
+    slowFactor: 1,
+    enraged: false,
     alive: true,
+    cage: spawn.cage || null,
   };
   bar.set(1);
   return enemy;
@@ -453,6 +539,7 @@ export function createProjectileMesh(scene, color, radius, ultimate = false) {
 
 export function createPickupMesh(scene, type) {
   const group = new THREE.Group();
+  let haloColor = 0x7fe9ff;
 
   if (type === 'crystal') {
     const crystal = new THREE.Mesh(
@@ -464,16 +551,38 @@ export function createPickupMesh(scene, type) {
     );
     crystal.position.y = 1.0;
     group.add(crystal);
-
-    const halo = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.55, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0x7fe9ff, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false,
+    haloColor = 0x7fe9ff;
+  } else if (type === 'core') {
+    // 武器核心：紫色二十面体，解锁武器用
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.4, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xd8b4ff, emissive: 0x8b3dff, emissiveIntensity: 1.8,
+        roughness: 0.2, metalness: 0.5,
       }),
     );
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.08;
-    group.add(halo);
+    core.position.y = 1.05;
+    group.add(core);
+    haloColor = 0xd8b4ff;
+  } else if (type === 'boss') {
+    // 首领核心：Boss 掉落的红色球体
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.45, 18, 14),
+      new THREE.MeshStandardMaterial({
+        color: 0xffd0d5, emissive: 0xff3b4e, emissiveIntensity: 2.2,
+        roughness: 0.15, metalness: 0.45,
+      }),
+    );
+    orb.position.y = 1.08;
+    group.add(orb);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.75, 0.05, 8, 32),
+      new THREE.MeshBasicMaterial({ color: 0xff8a99, transparent: true, opacity: 0.8 }),
+    );
+    ring.position.y = 1.08;
+    ring.rotation.x = Math.PI / 3;
+    group.add(ring);
+    haloColor = 0xff8a99;
   } else {
     // 外骨骼蓝图：一块发光的芯片
     const chip = new THREE.Mesh(
@@ -486,17 +595,18 @@ export function createPickupMesh(scene, type) {
     chip.position.y = 1.0;
     chip.rotation.y = Math.PI / 4;
     group.add(chip);
-
-    const halo = new THREE.Mesh(
-      new THREE.RingGeometry(0.62, 0.78, 28),
-      new THREE.MeshBasicMaterial({
-        color: 0xffd166, transparent: true, opacity: 0.65, side: THREE.DoubleSide, depthWrite: false,
-      }),
-    );
-    halo.rotation.x = -Math.PI / 2;
-    halo.position.y = 0.08;
-    group.add(halo);
+    haloColor = 0xffd166;
   }
+
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(type === 'blueprint' ? 0.62 : 0.5, type === 'blueprint' ? 0.78 : 0.66, 28),
+    new THREE.MeshBasicMaterial({
+      color: haloColor, transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false,
+    }),
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 0.08;
+  group.add(halo);
 
   scene.add(group);
   return group;
