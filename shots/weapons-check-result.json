@@ -1,0 +1,45 @@
+{
+  "results": [
+    {
+      "name": "五把远程武器全部解锁",
+      "pass": true,
+      "detail": "{\"pulse\":true,\"rail\":true,\"shotgun\":true,\"tracker\":true,\"frost\":true}"
+    },
+    {
+      "name": "脉冲步枪可连射并消耗弹药",
+      "pass": true,
+      "detail": "{\"changed\":true,\"before\":41,\"after\":40}"
+    },
+    {
+      "name": "磁轨炮按住时进入蓄力",
+      "pass": true,
+      "detail": "{\"charging\":true,\"charge\":0.5165999999999995}"
+    },
+    {
+      "name": "磁轨炮松开后发射并消耗弹药",
+      "pass": true,
+      "detail": "41 -> 40"
+    },
+    {
+      "name": "等离子霰弹可发射并消耗弹药",
+      "pass": true,
+      "detail": "{\"changed\":true,\"before\":41,\"after\":40}"
+    },
+    {
+      "name": "追踪手枪可发射并消耗弹药",
+      "pass": true,
+      "detail": "{\"changed\":true,\"before\":41,\"after\":40}"
+    },
+    {
+      "name": "冰霜发射器可发射并消耗弹药",
+      "pass": true,
+      "detail": "{\"changed\":true,\"before\":41,\"after\":40}"
+    },
+    {
+      "name": "4 键收枪后攻击切换为近战",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,11 @@
+{
+  "result": {
+    "alive": false,
+    "hp": 0,
+    "xp": 56,
+    "level": 1,
+    "kills": 1,
+    "pickups": 2
+  },
+  "errors": []
+}

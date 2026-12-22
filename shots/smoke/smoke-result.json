@@ -1,0 +1,400 @@
+{
+  "results": [
+    {
+      "name": "开始界面可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "菜单阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "开始后进入 playing",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "生成 3 种普通怪 + 精英 + Boss",
+      "pass": true,
+      "detail": "敌人数量=10"
+    },
+    {
+      "name": "Boss 存在",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通怪类型覆盖 3 种",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "HUD 可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "固定怪物专属称呼完整（10 个悬赏目标）",
+      "pass": true,
+      "detail": "白子轩、潘纪儒、夜枭、铁砧、北辰、赤牙、追风、黑豆、矩阵裁决者、重装机甲·零号"
+    },
+    {
+      "name": "WASD 移动（W 向北）",
+      "pass": true,
+      "detail": "z: 48.00 -> 42.83"
+    },
+    {
+      "name": "C 键切换到越肩视角",
+      "pass": true,
+      "detail": "{\"cameraStart\":{\"mode\":\"follow\",\"label\":\"跟随\"},\"cameraChanged\":{\"mode\":\"shoulder\",\"label\":\"越肩\"}}"
+    },
+    {
+      "name": "C 键切回跟随视角",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "音效可以静音",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "音效可以恢复",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "所有远程武器开局 41 发弹夹",
+      "pass": true,
+      "detail": "{\"pulse\":41,\"rail\":41,\"shotgun\":41,\"tracker\":41,\"frost\":41}"
+    },
+    {
+      "name": "2 键切换副武器",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "1 键切换主武器",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "4 键收枪并切换为拳击",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "再按 4 键取出上一个武器",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "左键开火（冷却触发 / 生成子弹）",
+      "pass": true,
+      "detail": "{\"cd\":0.06999999999999999,\"bullets\":1,\"ammo\":40}"
+    },
+    {
+      "name": "射击消耗弹夹弹药",
+      "pass": true,
+      "detail": "41 -> 40"
+    },
+    {
+      "name": "R 键开始换弹",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "换弹完成恢复 41 发弹夹",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "收枪后左键为拳击",
+      "pass": true,
+      "detail": "{\"hp\":153,\"alive\":true,\"activeSlot\":\"melee\",\"weaponVisible\":false}"
+    },
+    {
+      "name": "拳击命中造成伤害",
+      "pass": true,
+      "detail": "168 -> 153"
+    },
+    {
+      "name": "1 键重新取出主武器",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "靠近蓝图箱自动开启",
+      "pass": true,
+      "detail": "{\"opened\":true,\"crystals\":80,\"blueprints\":1}"
+    },
+    {
+      "name": "蓝图箱给予晶体和蓝图",
+      "pass": true,
+      "detail": "{\"opened\":true,\"crystals\":80,\"blueprints\":1}"
+    },
+    {
+      "name": "敌人 AI 会追击并造成伤害",
+      "pass": true,
+      "detail": "{\"hp\":9978,\"alive\":true}"
+    },
+    {
+      "name": "靠近基站按 E 打开商店",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "三件外骨骼均可购买并装备",
+      "pass": true,
+      "detail": "{\"arm\":true,\"chest\":true,\"leg\":true}"
+    },
+    {
+      "name": "装备改变属性",
+      "pass": true,
+      "detail": "{\"atk\":32,\"def\":12,\"speed\":8.6,\"maxHp\":160,\"hp\":70}"
+    },
+    {
+      "name": "基站修复生效",
+      "pass": true,
+      "detail": "生命=110"
+    },
+    {
+      "name": "按 E 关闭商店",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "商店可切换武器标签页",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "可解锁磁轨炮并自动装备主武器",
+      "pass": true,
+      "detail": "{\"owned\":true,\"primary\":\"rail\",\"crystals\":1150,\"cores\":4}"
+    },
+    {
+      "name": "解锁武器消耗 250 晶体",
+      "pass": true,
+      "detail": "1400 -> 1150"
+    },
+    {
+      "name": "磁轨炮可升级到 Lv.2",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "可解锁冰霜发射器并自动装备副武器",
+      "pass": true,
+      "detail": "{\"owned\":true,\"secondary\":\"frost\",\"cores\":3}"
+    },
+    {
+      "name": "关闭武器商店",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "击杀获得经验并升级",
+      "pass": true,
+      "detail": "{\"level\":2,\"atk\":35,\"def\":13,\"maxHp\":180,\"kills\":2,\"pickups\":4}"
+    },
+    {
+      "name": "升级后属性可见增长（+3 攻 / +1 防 / +20 生命上限）",
+      "pass": true,
+      "detail": "{\"level\":2,\"atk\":35,\"def\":13,\"maxHp\":180,\"kills\":2,\"pickups\":4}"
+    },
+    {
+      "name": "击杀后产生掉落物",
+      "pass": true,
+      "detail": "拾取物数量=4"
+    },
+    {
+      "name": "击杀固定屏幕中央弹出“掉”字",
+      "pass": true,
+      "detail": "{\"text\":\"掉\",\"show\":true,\"size\":\"7.5vmin\",\"position\":\"fixed\",\"pointer\":\"none\",\"left\":512,\"top\":320,\"w\":1024,\"h\":640,\"claimed\":3,\"crystals\":930,\"duration\":\"0.45s\",\"nameClaimed\":true}"
+    },
+    {
+      "name": "“掉”字不接收鼠标事件（不遮挡操作）",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "悬赏怪“掉”字按 7.5vmin / 0.45s 档位显示",
+      "pass": true,
+      "detail": "size=7.5vmin, duration=0.45s"
+    },
+    {
+      "name": "悬赏目标首杀被记录并发放奖励",
+      "pass": true,
+      "detail": "{\"before\":2,\"after\":3,\"crystals\":[880,930]}"
+    },
+    {
+      "name": "按 M 打开全图",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "全图显示 10 个悬赏目标名册",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "悬赏名册标记已领取目标",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "按 M 关闭全图",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "集齐三件后 Q 释放龙息弹",
+      "pass": true,
+      "detail": "冷却=9.566699999999994"
+    },
+    {
+      "name": "空格触发冲刺",
+      "pass": true,
+      "detail": "冷却=1.2665"
+    },
+    {
+      "name": "Boss 区激活 Boss 并显示血条",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Boss 低血量进入第二阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Boss 低血量进入第三阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "离开 Boss 区后 Boss 脱战",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "存在 3 个小怪笼和 1 个精英笼",
+      "pass": true,
+      "detail": "[{\"id\":\"small-scavenger\",\"area\":\"small\"},{\"id\":\"small-guard\",\"area\":\"small\"},{\"id\":\"small-hound\",\"area\":\"small\"},{\"id\":\"elite-guard\",\"area\":\"elite\"}]"
+    },
+    {
+      "name": "精英刷怪笼生成专属称呼精英怪（无悬赏资格）",
+      "pass": true,
+      "detail": "{\"name\":\"矩阵裁决者\",\"elite\":true,\"bounty\":false,\"rank\":3,\"idx\":13}"
+    },
+    {
+      "name": "精英击杀使用 9vmin / 0.6s “掉”字档位",
+      "pass": true,
+      "detail": "{\"size\":\"9vmin\",\"duration\":\"0.6s\"}"
+    },
+    {
+      "name": "精英击杀掉落晶体与武器核心",
+      "pass": true,
+      "detail": "{\"crystalDelta\":3,\"coreDelta\":1}"
+    },
+    {
+      "name": "小怪刷怪笼生成称呼副本（无悬赏资格）",
+      "pass": true,
+      "detail": "{\"name\":\"白子轩\",\"elite\":false,\"bounty\":false,\"rank\":1,\"idx\":12}"
+    },
+    {
+      "name": "普通怪击杀使用 6vmin / 0.35s “掉”字档位",
+      "pass": true,
+      "detail": "{\"size\":\"6vmin\",\"duration\":\"0.35s\"}"
+    },
+    {
+      "name": "首次阵亡进入召回倒计时",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "消耗 1 枚召回信标",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回完成后恢复 50% 生命",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回后位于矩阵基站",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "信标耗尽后阵亡进入失败结算",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "失败遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "失败后可重新挑战",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "重开后信标与敌人重置",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Boss 击杀弹出 13vmin / 0.9s “掉”字",
+      "pass": true,
+      "detail": "{\"size\":\"13vmin\",\"duration\":\"0.9s\",\"text\":\"掉\",\"show\":true}"
+    },
+    {
+      "name": "击败 Boss 后进入通关结算",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "通关遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "结算包含等级/装备/时间等 8 项数据",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "结算显示 S/A/B/C 评价与三项明细",
+      "pass": true,
+      "detail": "{\"grade\":\"A\",\"breakdown\":3,\"tip\":\"下一局初始补给：80 晶体\"}"
+    },
+    {
+      "name": "评价奖励与最佳记录写入本地存档",
+      "pass": true,
+      "detail": "{\"bestGrade\":\"A\",\"bestTime\":3.2492000000000023,\"nextCrystals\":80,\"nextCores\":0}"
+    },
+    {
+      "name": "通关后可再次挑战",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "下一局领取评价初始补给",
+      "pass": true,
+      "detail": "bonus=80, start=80"
+    }
+  ],
+  "errors": []
+}
