@@ -1,0 +1,210 @@
+{
+  "results": [
+    {
+      "name": "开始界面可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "菜单阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "开始后进入 playing",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "生成 3 种普通怪 + 精英 + Boss",
+      "pass": true,
+      "detail": "敌人数量=10"
+    },
+    {
+      "name": "Boss 存在",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "普通怪类型覆盖 3 种",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "HUD 可见",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "WASD 移动（W 向北）",
+      "pass": true,
+      "detail": "z: 48.00 -> 42.94"
+    },
+    {
+      "name": "左键开火（冷却触发 / 生成子弹）",
+      "pass": true,
+      "detail": "{\"cd\":0.23000000000000004,\"bullets\":1}"
+    },
+    {
+      "name": "靠近蓝图箱自动开启",
+      "pass": true,
+      "detail": "{\"opened\":true,\"crystals\":80,\"blueprints\":1}"
+    },
+    {
+      "name": "蓝图箱给予晶体和蓝图",
+      "pass": true,
+      "detail": "{\"opened\":true,\"crystals\":80,\"blueprints\":1}"
+    },
+    {
+      "name": "敌人 AI 会追击并造成伤害",
+      "pass": true,
+      "detail": "{\"hp\":9991,\"alive\":true}"
+    },
+    {
+      "name": "靠近基站按 E 打开商店",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "三件外骨骼均可购买并装备",
+      "pass": true,
+      "detail": "{\"arm\":true,\"chest\":true,\"leg\":true}"
+    },
+    {
+      "name": "装备改变属性",
+      "pass": true,
+      "detail": "{\"atk\":32,\"def\":12,\"speed\":8.6,\"maxHp\":160,\"hp\":70}"
+    },
+    {
+      "name": "基站修复生效",
+      "pass": true,
+      "detail": "生命=110"
+    },
+    {
+      "name": "按 E 关闭商店",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "击杀获得经验并升级",
+      "pass": true,
+      "detail": "{\"level\":2,\"atk\":35,\"def\":13,\"maxHp\":180,\"kills\":2,\"pickups\":2}"
+    },
+    {
+      "name": "升级后属性可见增长（+3 攻 / +1 防 / +20 生命上限）",
+      "pass": true,
+      "detail": "{\"level\":2,\"atk\":35,\"def\":13,\"maxHp\":180,\"kills\":2,\"pickups\":2}"
+    },
+    {
+      "name": "击杀后产生掉落物",
+      "pass": true,
+      "detail": "拾取物数量=2"
+    },
+    {
+      "name": "按 M 打开全图",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "按 M 关闭全图",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "集齐三件后 Q 释放龙息弹",
+      "pass": true,
+      "detail": "冷却=9.599999999999998"
+    },
+    {
+      "name": "空格触发冲刺",
+      "pass": true,
+      "detail": "冷却=1.2667000000000008"
+    },
+    {
+      "name": "Boss 区激活 Boss 并显示血条",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Boss 低血量进入第二阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "Boss 低血量进入第三阶段",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "离开 Boss 区后 Boss 脱战",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "首次阵亡进入召回倒计时",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "消耗 1 枚召回信标",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回完成后恢复 50% 生命",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "召回后位于矩阵基站",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "信标耗尽后阵亡进入失败结算",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "失败遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "失败后可重新挑战",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "重开后信标与敌人重置",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "击败 Boss 后进入通关结算",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "通关遮罩显示",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "结算包含等级/装备/时间数据",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "name": "通关后可再次挑战",
+      "pass": true,
+      "detail": ""
+    }
+  ],
+  "errors": []
+}

@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>视觉设定 · 矩阵追猎：零号协议</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071322'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2357c7ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ff8a3d'/%3E%3C/svg%3E" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #050b14;
+      color: #e3f4ff;
+      font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+    }
+    #canvas-wrap { position: fixed; inset: 0; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #sheet-head {
+      position: fixed;
+      top: 30px;
+      left: 36px;
+      pointer-events: none;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+    }
+    .kicker {
+      font-size: 11px;
+      letter-spacing: 3px;
+      color: #57c7ff;
+    }
+    h1 {
+      margin: 8px 0 4px;
+      font-size: 32px;
+      letter-spacing: 3px;
+      font-weight: 800;
+    }
+    #sheet-head p {
+      margin: 0;
+      font-size: 12px;
+      letter-spacing: 1px;
+      color: #8eb0c8;
+    }
+    #sheet-foot {
+      position: fixed;
+      left: 36px;
+      right: 36px;
+      bottom: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 18px;
+      font-size: 12px;
+      color: #a9c7dc;
+      pointer-events: none;
+      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+    }
+    #sheet-foot span {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+    #sheet-foot i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+    }
+  </style>
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+  <div id="sheet-head">
+    <div class="kicker">VISUAL DESIGN · CONCEPT SHEET</div>
+    <h1>矩阵追猎：零号协议</h1>
+    <p>程序化 3D 模型 · 角色 / 普通怪物 / 精英 / Boss · 视觉设定稿</p>
+  </div>
+  <div id="sheet-foot">
+    <span><i style="background:#ffa63d"></i>臂甲 · 重拳 / 击退</span>
+    <span><i style="background:#57c7ff"></i>胸甲 · 满载 / 防御</span>
+    <span><i style="background:#7dffb2"></i>腿甲 · 突刺 / 冲刺</span>
+    <span><i style="background:#ff5c6c"></i>危险 · Boss / 敌方弹幕</span>
+    <span>引擎 Three.js r160（MIT）· 全部模型由代码生成</span>
+  </div>
+  <script type="module">
+    import * as THREE from 'three';
+    import { createPlayer, createEnemy } from './src/entities.js';
+    import { makeLabelSprite } from './src/helpers.js';
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.28;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    document.getElementById('canvas-wrap').appendChild(renderer.domElement);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x050b14);
+    scene.fog = new THREE.FogExp2(0x050b14, 0.004);
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 300);
+    camera.position.set(3.5, 15, 48);
+    camera.lookAt(3.5, 3, 0);
+
+    scene.add(new THREE.HemisphereLight(0x8fc7ff, 0x0b1018, 1.8));
+    const sun = new THREE.DirectionalLight(0xcfe6ff, 3.2);
+    sun.position.set(20, 40, 30);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.camera.left = -40;
+    sun.shadow.camera.right = 40;
+    sun.shadow.camera.top = 30;
+    sun.shadow.camera.bottom = -20;
+    sun.shadow.camera.near = 1;
+    sun.shadow.camera.far = 120;
+    sun.shadow.camera.updateProjectionMatrix();
+    scene.add(sun);
+    const rim = new THREE.DirectionalLight(0x3a5cff, 0.7);
+    rim.position.set(-20, 20, -20);
+    scene.add(rim);
+    const front = new THREE.DirectionalLight(0xfff1dd, 1.4);
+    front.position.set(0, 10, 30);
+    scene.add(front);
+
+    // 地面与背景网格
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(180, 80),
+      new THREE.MeshStandardMaterial({ color: 0x08131f, roughness: 0.96, metalness: 0.05 }),
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const grid = new THREE.GridHelper(160, 80, 0x1f5577, 0x102a3e);
+    grid.position.y = 0.02;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.55;
+    scene.add(grid);
+
+    // 背景装饰光带
+    const strip = new THREE.Mesh(
+      new THREE.BoxGeometry(60, 0.08, 0.35),
+      new THREE.MeshBasicMaterial({ color: 0x1b6a96, transparent: true, opacity: 0.5 }),
+    );
+    strip.position.set(2, 0.06, -5.5);
+    scene.add(strip);
+
+    function addLabel(text, x, y, z, border) {
+      const sprite = makeLabelSprite(text, { height: 1.25, border, fontSize: 52 });
+      sprite.position.set(x, y, z);
+      scene.add(sprite);
+    }
+
+    // 玩家（满配外骨骼）
+    const player = createPlayer(scene);
+    player.group.position.set(-17, 0, 0);
+    player.group.rotation.y = 0.25;
+    player.equipment = { arm: true, chest: true, leg: true };
+    player.setEquipmentVisuals();
+    addLabel('回收员 · 岚 / 满配外骨骼', -17, 4.8, 0, 'rgba(87,199,255,0.65)');
+
+    // 三种普通怪 + 精英 + Boss
+    const defs = [
+      { type: 'scavenger', x: -9.5, z: 0, rotation: 0.2, label: '拾荒者 / 近战追击', y: 3.6, border: 'rgba(255,176,122,0.65)' },
+      { type: 'guard', x: -1.5, z: 0, rotation: 0.15, label: '矩阵守卫 / 远程弹幕', y: 4.0, border: 'rgba(141,123,255,0.65)' },
+      { type: 'guard', x: 6.5, z: 0, elite: true, rotation: 0.1, label: '精英矩阵守卫 / 掉落蓝图', y: 4.9, border: 'rgba(255,209,102,0.7)' },
+      { type: 'hound', x: 13.5, z: 0, rotation: 0.15, label: '猎犬 / 高速突进', y: 3.1, border: 'rgba(255,141,141,0.65)' },
+      { type: 'boss', x: 22.5, z: 0, rotation: 0, label: '重装机甲 · 零号 / 三阶段 Boss', y: 9.3, border: 'rgba(255,77,109,0.8)' },
+    ];
+
+    for (const def of defs) {
+      const enemy = createEnemy(scene, { type: def.type, x: def.x, z: def.z, elite: def.elite });
+      // 设定稿里统一用下方的大标签，隐藏游戏内的小标签/血条
+      enemy.group.traverse((obj) => {
+        if (obj.isSprite) obj.visible = false;
+      });
+      enemy.group.rotation.y = def.rotation;
+      addLabel(def.label, def.x, def.y, def.z, def.border);
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

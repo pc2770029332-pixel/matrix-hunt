@@ -1,0 +1,26 @@
+// 快速截图：用于调整镜头/确认画面（默认低画质，速度快）
+import { writeFile } from 'node:fs/promises';
+const PORT = '9222';
+const URL = process.env.SHOT_URL || 'http://127.0.0.1:4173/?lowfx=1';
+const OUT = process.env.SHOT_OUT || 'shots/quick.png';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const list = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+const target = list.find((t) => t.type === 'page') || list[0];
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((res, rej) => { ws.addEventListener('open', res, { once: true }); ws.addEventListener('error', rej, { once: true }); });
+let id = 0; const pending = new Map();
+ws.addEventListener('message', (ev) => { const m = JSON.parse(ev.data); if (m.id) { const p = pending.get(m.id); if (p) { pending.delete(m.id); p.resolve(m.result); } } else if (m.method === 'Runtime.exceptionThrown') console.log('EXC', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text); });
+const send = (method, params = {}) => new Promise((resolve, reject) => { const i = ++id; pending.set(i, { resolve, reject }); ws.send(JSON.stringify({ id: i, method, params })); });
+const evaluate = async (expression) => { const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result?.value; };
+await send('Page.enable'); await send('Runtime.enable');
+await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+await send('Page.navigate', { url: URL });
+await sleep(1500);
+await evaluate('document.getElementById("start-btn").click()');
+await sleep(900);
+await evaluate('window.__MATRIX_HUNT__.player.invuln = 999999');
+await sleep(400);
+const shot = await send('Page.captureScreenshot', { format: 'png', fromSurface: true });
+await writeFile(OUT, Buffer.from(shot.data, 'base64'));
+console.log('saved', OUT);
+ws.close();

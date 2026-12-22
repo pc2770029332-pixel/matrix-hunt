@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>矩阵追猎：零号协议</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071322'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2357c7ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ff8a3d'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+</head>
+<body>
+  <div id="canvas-wrap"></div>
+
+  <!-- ============ 开始界面 ============ -->
+  <div id="start-screen" class="overlay">
+    <div class="start-card">
+      <div class="kicker">智慧能源专业 · 项目一「游戏设计与开发」 · 3D 可玩原型</div>
+      <h1>矩阵追猎<span>零号协议</span></h1>
+      <p class="sub">灵感来自《和平精英》极限追猎 · 单关卡 3D 可玩 · 严格对照课程游戏板块</p>
+
+      <div class="story" id="story-list"></div>
+
+      <div class="start-grid">
+        <div class="panel start-goals">
+          <h3>通关目标</h3>
+          <ul>
+            <li>在矩阵基站用「纳米晶体 + 外骨骼蓝图」制造三件外骨骼</li>
+            <li>击败 3 种普通敌人与精英守卫，获取经验并升级</li>
+            <li>进入北侧 Boss 区，击败「重装机甲·零号」并回收矩阵核心</li>
+            <li>阵亡时消耗 1 枚召回信标，3 秒后在基站重新部署</li>
+          </ul>
+        </div>
+        <div class="panel start-controls">
+          <h3>操作</h3>
+          <ul>
+            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</li>
+            <li><kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 射击</li>
+            <li><kbd>空格</kbd> 冲刺（腿甲强化）</li>
+            <li><kbd>Q</kbd> 龙息弹（集齐三件外骨骼）</li>
+            <li><kbd>E</kbd> 矩阵基站 · <kbd>M</kbd> 地图</li>
+          </ul>
+        </div>
+      </div>
+
+      <button id="start-btn" class="btn primary big">开始回收</button>
+      <p class="fineprint">素材全部由代码生成 · 引擎 Three.js r160（MIT） · 离线可运行 · 建议使用桌面键鼠</p>
+    </div>
+  </div>
+
+  <!-- ============ 游戏 HUD ============ -->
+  <div id="hud" class="hidden">
+    <div id="hud-stats" class="panel glass">
+      <div class="hud-head">
+        <span class="hud-name">回收员 · 岚</span>
+        <span id="level-chip" class="chip">Lv.1</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">生命</span>
+        <div class="bar hp"><div id="hp-fill"></div></div>
+        <span id="hp-text" class="bar-num">120 / 120</span>
+      </div>
+      <div class="bar-row">
+        <span class="bar-label">经验</span>
+        <div class="bar xp"><div id="xp-fill"></div></div>
+        <span id="xp-text" class="bar-num">0 / 60</span>
+      </div>
+      <div class="stat-row">
+        <span id="atk-text">攻击 20</span>
+        <span id="def-text">防御 4</span>
+        <span id="spd-text">速度 6.2</span>
+      </div>
+      <div class="res-row">
+        <span>晶体 <b id="crystal-count">0</b></span>
+        <span>蓝图 <b id="blueprint-count">0</b></span>
+        <span>召回信标 <b id="beacon-count">1</b></span>
+      </div>
+      <div class="equip-row">
+        <span class="equip-chip" id="equip-arm">臂甲</span>
+        <span class="equip-chip" id="equip-chest">胸甲</span>
+        <span class="equip-chip" id="equip-leg">腿甲</span>
+      </div>
+    </div>
+
+    <div id="minimap-wrap" class="panel glass">
+      <div class="mini-head">禁区地图 <span>M 放大 / 点击</span></div>
+      <canvas id="minimap" width="560" height="560"></canvas>
+    </div>
+
+    <div id="boss-bar" class="hidden">
+      <div class="boss-top">
+        <span id="boss-name">重装机甲 · 零号</span>
+        <span id="boss-phase">阶段 1 / 3</span>
+      </div>
+      <div class="bar boss"><div id="boss-fill"></div></div>
+    </div>
+
+    <div id="controls-hint" class="panel glass">
+      <b>操作</b>
+      <span><kbd>WASD</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 射击</span>
+      <span><kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹 · <kbd>E</kbd> 基站 · <kbd>M</kbd> 地图</span>
+    </div>
+
+    <div id="skill-bar">
+      <div class="skill ready" id="dash-skill">
+        <span class="skill-key">空格</span>
+        <span class="skill-name">冲刺</span>
+        <span class="skill-cd" id="dash-cd">就绪</span>
+      </div>
+      <div class="skill locked" id="ult-skill">
+        <span class="skill-key">Q</span>
+        <span class="skill-name">龙息弹</span>
+        <span class="skill-cd" id="ult-cd">未解锁</span>
+      </div>
+    </div>
+
+    <div id="prompt" class="hidden">按 <kbd>E</kbd> 打开矩阵基站</div>
+  </div>
+
+  <!-- ============ 矩阵基站商店 ============ -->
+  <div id="shop-screen" class="overlay hidden">
+    <div class="modal shop">
+      <div class="modal-head">
+        <div>
+          <div class="kicker">MATRIX BASE</div>
+          <h2>矩阵基站</h2>
+        </div>
+        <button id="shop-close" class="btn ghost">关闭 <kbd>E</kbd></button>
+      </div>
+      <p class="modal-sub">用纳米晶体与外骨骼蓝图强化外骨骼。属性变化会立即显示在左上角，并实际影响下一场战斗。</p>
+      <div id="shop-res" class="shop-res"></div>
+      <div id="shop-list" class="shop-list"></div>
+      <div class="shop-foot">
+        <button id="heal-btn" class="btn ghost">修复 40 生命 · 60 晶体</button>
+        <span class="shop-hint">集齐臂甲 / 胸甲 / 腿甲后解锁「龙息弹」（Q）。</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 全图 ============ -->
+  <div id="map-screen" class="overlay hidden">
+    <div class="modal map-modal">
+      <div class="modal-head">
+        <div>
+          <div class="kicker">SECTOR MAP</div>
+          <h2>禁区地图</h2>
+        </div>
+        <button id="map-close" class="btn ghost">关闭 <kbd>M</kbd></button>
+      </div>
+      <div class="map-wrap">
+        <canvas id="big-map" width="1100" height="1100"></canvas>
+      </div>
+      <div class="legend">
+        <span><i class="dot player"></i>玩家</span>
+        <span><i class="dot enemy"></i>普通敌人</span>
+        <span><i class="dot elite"></i>精英</span>
+        <span><i class="dot boss"></i>Boss</span>
+        <span><i class="dot crate"></i>补给箱</span>
+        <span><i class="line main"></i>主路线</span>
+        <span><i class="line side"></i>支线</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 召回倒计时 ============ -->
+  <div id="death-screen" class="overlay hidden">
+    <div class="modal result compact">
+      <div class="kicker">RECALL BEACON</div>
+      <h2>召回信标启动中…</h2>
+      <p class="death-hint">你被击败了。召回信标将在 <b id="death-count">3.0</b> 秒后把你送回矩阵基站。</p>
+      <p class="fineprint">召回后恢复 50% 生命并获得短暂无敌。每局只有 1 枚召回信标。</p>
+    </div>
+  </div>
+
+  <!-- ============ 通关 ============ -->
+  <div id="victory-screen" class="overlay hidden">
+    <div class="modal result">
+      <div class="kicker">MISSION COMPLETE</div>
+      <h2>矩阵核心回收成功</h2>
+      <p id="victory-story" class="result-story"></p>
+      <div id="victory-stats" class="stat-grid"></div>
+      <div class="result-actions">
+        <button class="btn primary big restart-btn">再次挑战</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 失败 ============ -->
+  <div id="defeat-screen" class="overlay hidden">
+    <div class="modal result">
+      <div class="kicker">MISSION FAILED</div>
+      <h2>回收失败</h2>
+      <p class="result-story">召回信标已经耗尽，岚倒在了禁区中。整理这次的经验，再试一次。</p>
+      <div id="defeat-stats" class="stat-grid"></div>
+      <div class="result-actions">
+        <button class="btn primary big restart-btn">重新挑战</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 浮动层与提示 ============ -->
+  <div id="hurt-vignette"></div>
+  <div id="float-layer"></div>
+  <div id="crosshair"></div>
+  <div id="toast"></div>
+
+  <div id="fatal" class="overlay hidden">
+    <div class="modal result compact">
+      <h2>加载出错</h2>
+      <pre id="fatal-text"></pre>
+      <p class="fineprint">请通过本地服务器打开，并检查浏览器控制台。</p>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

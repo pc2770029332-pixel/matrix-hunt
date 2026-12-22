@@ -1,0 +1,6 @@
+# 浏览器自动化测试用的临时 profile（体积大，不要提交）
+.edge-*/
+.edge-test*/
+
+# 依赖目录（本项目无需 npm install，Three.js 已放在 vendor/）
+node_modules/
