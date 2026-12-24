@@ -114,6 +114,18 @@ export class SoundManager {
         case 'camera':
           this.tone({ start: 520, end: 880, duration: 0.08, type: 'triangle', volume: 0.07 });
           break;
+        case 'ads_in':
+          if (!this.throttle('ads', 0.08)) return;
+          this.tone({ start: 420, end: 680, duration: 0.055, type: 'triangle', volume: 0.045 });
+          this.noise({ duration: 0.04, volume: 0.03, filter: 'bandpass', freq: 2200 });
+          break;
+        case 'ads_out':
+          if (!this.throttle('ads', 0.08)) return;
+          this.tone({ start: 600, end: 360, duration: 0.05, type: 'triangle', volume: 0.035 });
+          break;
+        case 'shoulder_swap':
+          this.tone({ start: 620, end: 760, duration: 0.05, type: 'triangle', volume: 0.045 });
+          break;
         case 'weapon_switch':
           this.noise({ duration: 0.08, volume: 0.06, filter: 'bandpass', freq: 1600 });
           this.tone({ start: 420, end: 280, duration: 0.06, type: 'square', volume: 0.04 });

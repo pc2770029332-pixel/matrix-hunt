@@ -18,7 +18,7 @@
     <div class="start-card">
       <div class="kicker">智慧能源专业 · 项目一「游戏设计与开发」 · 3D 可玩原型</div>
       <h1>矩阵追猎<span>零号协议</span></h1>
-      <p class="sub">未来能源基地 · 双视角 · 三主武器/两副武器 · 刷怪笼 · 悬赏与评价系统</p>
+      <p class="sub">明快白昼 Low-Poly 科幻能源基地 · 越肩 TPS 战术射击 · 右键开镜 ADS · 左右肩切换 · 悬赏与评价系统</p>
 
       <div class="story" id="story-list"></div>
 
@@ -28,17 +28,17 @@
           <ul>
             <li>在矩阵基站用「纳米晶体 + 外骨骼蓝图」制造三件外骨骼</li>
             <li>在西侧小怪区、东侧精英区刷晶体与武器核心，悬赏目标首杀有额外奖励</li>
-            <li>升级主/副武器，击败 3 种普通敌人、精英守卫与「重装机甲·零号」</li>
+            <li>升级主/副武器，击败 3 种普通敌人、精英守卫与 Boss「高健」</li>
             <li>阵亡时消耗 1 枚召回信标，3 秒后在基站重新部署；评价 S/A 会给下一局初始补给</li>
           </ul>
         </div>
         <div class="panel start-controls">
           <h3>操作</h3>
           <ul>
-            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 攻击</li>
-            <li><kbd>1</kbd> 主武器 · <kbd>2</kbd> 副武器 · <kbd>4</kbd> 收枪/拳击 · <kbd>R</kbd> 换弹</li>
-            <li><kbd>C</kbd> 切换跟随/越肩视角 · <kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹</li>
-            <li><kbd>E</kbd> 矩阵基站 · <kbd>M</kbd> 地图/悬赏名册</li>
+            <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动 · <kbd>鼠标</kbd> 旋转视角瞄准 · <kbd>左键</kbd> 射击 · <kbd>按住右键</kbd> 开镜瞄准</li>
+            <li><kbd>1</kbd>/<kbd>2</kbd> 主副武器 · <kbd>4</kbd> 收枪拳击 · <kbd>R</kbd> 换弹</li>
+            <li><kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹 · <kbd>E</kbd> 基站 · <kbd>M</kbd> 地图</li>
+            <li><kbd>V</kbd> 切换左右肩 · <kbd>C</kbd> 切换越肩 TPS / 俯视跟随视角</li>
           </ul>
         </div>
       </div>
@@ -51,7 +51,7 @@
       </div>
 
       <button id="start-btn" class="btn primary big" type="button">开始回收</button>
-      <p class="fineprint">v2 网页版 · 素材与音效均由代码生成 · 引擎 Three.js r160（MIT） · 建议桌面键鼠</p>
+      <p class="fineprint">v3 越肩 TPS 升级版 · Low-Poly 科幻场景与角色 · 引擎 Three.js r160（MIT） · 建议桌面键鼠</p>
     </div>
   </div>
 
@@ -59,7 +59,7 @@
   <div id="hud" class="hidden">
     <div id="hud-stats" class="panel glass">
       <div class="hud-head">
-        <span class="hud-name">回收员 · 岚</span>
+        <span class="hud-name">回收员 · 少羽</span>
         <span class="hud-right">
           <span id="level-chip" class="chip">Lv.1</span>
           <button id="sound-btn" class="btn ghost small sound-btn" type="button" title="音效开/关">音效：开</button>
@@ -100,18 +100,20 @@
 
     <div id="boss-bar" class="hidden">
       <div class="boss-top">
-        <span id="boss-name">重装机甲 · 零号</span>
+        <span id="boss-name">高健</span>
         <span id="boss-phase">阶段 1 / 3</span>
       </div>
       <div class="bar boss"><div id="boss-fill"></div></div>
     </div>
 
+    <div id="lock-hint" class="hidden">点击画面锁定准星 · 按住右键开镜 · Esc 释放鼠标</div>
+
     <div id="controls-hint" class="panel glass">
       <b>操作</b>
-      <span><kbd>WASD</kbd> 移动 · <kbd>鼠标</kbd> 瞄准 · <kbd>左键</kbd> 攻击</span>
-      <span><kbd>1</kbd>/<kbd>2</kbd> 主/副武器 · <kbd>4</kbd> 收枪拳击 · <kbd>R</kbd> 换弹</span>
+      <span><kbd>WASD</kbd> 移动 · <kbd>鼠标</kbd> 旋转视角瞄准 · <kbd>左键</kbd> 射击 · <kbd>按住右键</kbd> 开镜瞄准</span>
+      <span><kbd>1</kbd>/<kbd>2</kbd> 主副武器 · <kbd>4</kbd> 收枪拳击 · <kbd>R</kbd> 换弹</span>
       <span><kbd>空格</kbd> 冲刺 · <kbd>Q</kbd> 龙息弹 · <kbd>E</kbd> 基站 · <kbd>M</kbd> 地图</span>
-      <span class="hint-footer"><kbd>C</kbd> 视角：<b id="camera-mode">跟随</b></span>
+      <span class="hint-footer"><kbd>V</kbd> 切换左右肩 · <kbd>C</kbd> 视角：<b id="camera-mode">越肩 TPS</b></span>
     </div>
 
     <div id="weapon-bar">
@@ -238,7 +240,7 @@
     <div class="modal result">
       <div class="kicker">MISSION FAILED</div>
       <h2>回收失败</h2>
-      <p class="result-story">召回信标已经耗尽，岚倒在了禁区中。整理这次的经验，再试一次。</p>
+      <p class="result-story">召回信标已经耗尽，少羽倒在了禁区中。整理这次的经验，再试一次。</p>
       <div id="defeat-rating" class="rating-panel"></div>
       <div id="defeat-stats" class="stat-grid"></div>
       <div class="result-actions">
@@ -248,10 +250,27 @@
   </div>
 
   <!-- ============ 浮动层与提示 ============ -->
+  <div id="ads-vignette" aria-hidden="true">
+    <span class="ads-corner tl"></span>
+    <span class="ads-corner tr"></span>
+    <span class="ads-corner bl"></span>
+    <span class="ads-corner br"></span>
+  </div>
   <div id="hurt-vignette"></div>
   <div id="float-layer"></div>
   <div id="kill-pop" aria-hidden="true">掉</div>
-  <div id="crosshair"></div>
+  <div id="crosshair" aria-hidden="true">
+    <svg class="ch-ring" viewBox="0 0 64 64">
+      <circle class="ch-ring-bg" cx="32" cy="32" r="24" />
+      <circle id="ch-ring-fill" class="ch-ring-fill" cx="32" cy="32" r="24" />
+    </svg>
+    <span class="ch-line top"></span>
+    <span class="ch-line bottom"></span>
+    <span class="ch-line left"></span>
+    <span class="ch-line right"></span>
+    <span class="ch-dot"></span>
+    <span class="ch-hit" id="ch-hit"></span>
+  </div>
   <div id="toast"></div>
 
   <div id="fatal" class="overlay hidden">

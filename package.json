@@ -1,12 +1,12 @@
 {
   "name": "matrix-hunt",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "矩阵追猎：零号协议 —— 课程项目一「游戏设计与开发」的单关卡 3D 可玩原型（Three.js，v2 网页版）",
+  "description": "矩阵追猎：零号协议 —— 课程项目一「游戏设计与开发」的单关卡 3D 可玩原型（Three.js，v3 白昼 Low-Poly 越肩 TPS 版）",
   "scripts": {
     "start": "node server.mjs",
-    "check": "node --check server.mjs && node --check src/main.js && node --check src/config.js && node --check src/entities.js && node --check src/world.js && node --check src/helpers.js && node --check src/minimap.js && node --check src/audio.js && node --check src/meta.js",
+    "check": "node --check server.mjs && node --check src/main.js && node --check src/config.js && node --check src/entities.js && node --check src/world.js && node --check src/textures.js && node --check src/helpers.js && node --check src/minimap.js && node --check src/audio.js && node --check src/meta.js",
     "test:smoke": "node tools/cdp-smoke.mjs",
     "test:weapons": "node tools/cdp-weapons-check.mjs",
     "test:detail": "node tools/make-test-detail.mjs",

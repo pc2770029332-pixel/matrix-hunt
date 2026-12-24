@@ -10,12 +10,12 @@ export const GAME_TITLE = '矩阵追猎：零号协议';
 export const STORY = {
   subtitle: '单关卡 · 3D 可玩 · 严格对照《三项综合大作业》游戏板块',
   intro: [
-    ['起因', '智慧能源实验基地的「矩阵核心」失控，动力外骨骼「零号」劫持了能源，回收小队失联。'],
-    ['发展', '回收员岚携带一枚召回信标进入禁区，在基地、刷怪笼与废墟之间搜集晶体、蓝图与武器核心。'],
-    ['转折', '零号与矩阵核心融合，普通武器难以击穿装甲；只有集齐三件外骨骼，并升级主副武器，才能正面击败它。'],
-    ['结局', '击败重装机甲并回收核心，禁区恢复供电。每一次重试都可以选择不同路线、不同武器与装备顺序。'],
+    ['起因', '智慧能源实验基地的「矩阵核心」失控，重装机甲「高健」劫持了能源，回收小队失联。'],
+    ['发展', '回收员少羽携带一枚召回信标进入禁区，在基地、刷怪笼与废墟之间搜集晶体、蓝图与武器核心。'],
+    ['转折', '高健与矩阵核心融合，普通武器难以击穿装甲；只有集齐三件外骨骼，并升级主副武器，才能正面击败它。'],
+    ['结局', '击败高健并回收核心，禁区恢复供电。每一次重试都可以选择不同路线、不同武器与装备顺序。'],
   ],
-  ending: '矩阵核心回收成功。重装机甲「零号」停止运转，禁区重新接入电网。',
+  ending: '矩阵核心回收成功。重装机甲「高健」停止运转，禁区重新接入电网。',
 };
 
 /** 玩家基础属性；升级与装备会在基础值上叠加 */
@@ -186,7 +186,7 @@ export const ENEMY_TYPES = {
     behavior: '高速突进，低血量时进入狂暴。',
   },
   boss: {
-    name: '重装机甲·零号', hp: 1600, atk: 28, def: 10, speed: 2.8,
+    name: '高健', hp: 1600, atk: 28, def: 10, speed: 2.8,
     radius: 2.2, attackRange: 8.5, attackCooldown: 2.3,
     aggroRange: 34, xp: 300, crystals: 400, height: 6.2, color: 0xff4d6d,
     behavior: '三阶段 Boss：震荡范围攻击 + 扇形/环形弹幕。',
@@ -198,16 +198,16 @@ export const ENEMY_TYPES = {
  * 刷怪笼的复制体也使用这些名字，但只有固定目标首杀才结算悬赏。
  */
 export const SPAWNS = [
-  { type: 'scavenger', x: 8, z: 36, name: '白子轩', bounty: true },
-  { type: 'scavenger', x: -8, z: 26, name: '潘纪儒', bounty: true },
+  { type: 'scavenger', x: 8, z: 36, name: '常恒基', bounty: true },
+  { type: 'scavenger', x: -8, z: 26, name: '赤牙', bounty: true },
   { type: 'scavenger', x: 5, z: 14, name: '夜枭', bounty: true },
-  { type: 'guard', x: 10, z: 4, name: '铁砧', bounty: true },
+  { type: 'guard', x: 10, z: 4, name: '潘纪儒', bounty: true },
   { type: 'guard', x: -30, z: 18, name: '北辰', bounty: true },
-  { type: 'hound', x: -28, z: 30, name: '赤牙', bounty: true },
+  { type: 'hound', x: -28, z: 30, name: '白子轩', bounty: true },
   { type: 'hound', x: -36, z: 9, name: '追风', bounty: true },
   { type: 'hound', x: 24, z: 20, name: '黑豆', bounty: true },
-  { type: 'guard', x: 34, z: 10, elite: true, name: '矩阵裁决者', bounty: true },
-  { type: 'boss', x: 0, z: -48, name: '重装机甲·零号', bounty: true },
+  { type: 'guard', x: 34, z: 10, elite: true, name: '彭程 · 矩阵裁决者', bounty: true },
+  { type: 'boss', x: 0, z: -48, name: '高健', bounty: true },
 ];
 
 /**
@@ -215,10 +215,10 @@ export const SPAWNS = [
  * names 为该笼子循环使用的专属称呼；刷出来的怪没有悬赏资格。
  */
 export const SPAWNERS = [
-  { id: 'small-scavenger', area: 'small', type: 'scavenger', x: -39, z: 5, spawnX: -36, spawnZ: 6, cooldown: 10, label: '拾荒者笼', names: ['白子轩', '潘纪儒', '夜枭'] },
-  { id: 'small-guard', area: 'small', type: 'guard', x: -38, z: 14, spawnX: -35, spawnZ: 13, cooldown: 12, label: '矩阵守卫笼', names: ['铁砧', '北辰'] },
-  { id: 'small-hound', area: 'small', type: 'hound', x: -29, z: 17, spawnX: -31, spawnZ: 14, cooldown: 10, label: '猎犬笼', names: ['赤牙', '追风', '黑豆'] },
-  { id: 'elite-guard', area: 'elite', type: 'guard', elite: true, x: 40, z: 6, spawnX: 36, spawnZ: 8, cooldown: 30, label: '精英守卫笼', names: ['矩阵裁决者'] },
+  { id: 'small-scavenger', area: 'small', type: 'scavenger', x: -39, z: 5, spawnX: -36, spawnZ: 6, cooldown: 10, label: '拾荒者笼', names: ['常恒基', '赤牙', '夜枭'] },
+  { id: 'small-guard', area: 'small', type: 'guard', x: -38, z: 14, spawnX: -35, spawnZ: 13, cooldown: 12, label: '矩阵守卫笼', names: ['潘纪儒', '北辰'] },
+  { id: 'small-hound', area: 'small', type: 'hound', x: -29, z: 17, spawnX: -31, spawnZ: 14, cooldown: 10, label: '猎犬笼', names: ['白子轩', '追风', '黑豆'] },
+  { id: 'elite-guard', area: 'elite', type: 'guard', elite: true, x: 40, z: 6, spawnX: 36, spawnZ: 8, cooldown: 30, label: '精英守卫笼', names: ['彭程 · 矩阵裁决者'] },
 ];
 
 export const SPAWNER_RULES = {
@@ -234,7 +234,7 @@ export const ZONES = {
   base: { x: 0, z: 0, r: 5.5, color: '#57c7ff', label: '矩阵基站', short: '基站' },
   hot: { x: 34, z: 10, r: 10, color: '#ff8a3d', label: '精英刷怪区 · 武器核心', short: '精英区' },
   side: { x: -34, z: 10, r: 8, color: '#8f7dff', label: '小怪刷怪区 · 晶体', short: '小怪区' },
-  boss: { x: 0, z: -48, r: 16, color: '#ff4d6d', label: 'Boss 区 · 重装机甲', short: 'Boss' },
+  boss: { x: 0, z: -48, r: 16, color: '#ff4d6d', label: 'Boss 区 · 高健', short: 'Boss' },
   airdrop: { x: 18, z: -22, r: 5, color: '#ffd166', label: '矩阵空投', short: '空投' },
 };
 
