@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>视觉设定 · 矩阵追猎：零号协议</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23071322'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2357c7ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ff8a3d'/%3E%3C/svg%3E" />
+  <title>v3 Low-Poly 科幻视觉设定稿 · 矩阵追猎：零号协议</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d2138'/%3E%3Ccircle cx='32' cy='32' r='18' fill='none' stroke='%2338e4ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='7' fill='%23ff9c33'/%3E%3C/svg%3E" />
   <style>
     * { box-sizing: border-box; }
     html, body {
@@ -12,49 +12,64 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #050b14;
-      color: #e3f4ff;
+      background: #dcecf7;
+      color: #0e2236;
       font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
     }
-    #canvas-wrap { position: fixed; inset: 0; }
+    #canvas-wrap { position: fixed; inset: 0; cursor: grab; }
+    #canvas-wrap:active { cursor: grabbing; }
     canvas { display: block; width: 100%; height: 100%; }
+
     #sheet-head {
       position: fixed;
-      top: 30px;
-      left: 36px;
+      top: 24px;
+      left: 28px;
+      padding: 14px 20px;
+      border-radius: 14px;
+      background: rgba(10, 24, 40, 0.86);
+      border: 1px solid rgba(56, 228, 255, 0.45);
+      box-shadow: 0 12px 32px rgba(10, 30, 54, 0.22);
+      color: #eef8ff;
       pointer-events: none;
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(8px);
     }
     .kicker {
       font-size: 11px;
       letter-spacing: 3px;
-      color: #57c7ff;
+      color: #38e4ff;
+      font-weight: 700;
     }
     h1 {
-      margin: 8px 0 4px;
-      font-size: 32px;
-      letter-spacing: 3px;
+      margin: 6px 0 4px;
+      font-size: 28px;
+      letter-spacing: 2.5px;
       font-weight: 800;
     }
     #sheet-head p {
       margin: 0;
       font-size: 12px;
-      letter-spacing: 1px;
-      color: #8eb0c8;
+      letter-spacing: 0.8px;
+      color: #b5d4ea;
     }
+
     #sheet-foot {
       position: fixed;
-      left: 36px;
-      right: 36px;
-      bottom: 24px;
+      left: 28px;
+      right: 28px;
+      bottom: 20px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      background: rgba(10, 24, 40, 0.84);
+      border: 1px solid rgba(130, 195, 235, 0.35);
+      box-shadow: 0 8px 24px rgba(10, 30, 54, 0.18);
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 18px;
+      gap: 16px;
       font-size: 12px;
-      color: #a9c7dc;
+      color: #d5ebf9;
       pointer-events: none;
-      text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+      backdrop-filter: blur(8px);
     }
     #sheet-foot span {
       display: inline-flex;
@@ -67,6 +82,10 @@
       height: 10px;
       border-radius: 3px;
     }
+    #sheet-foot .hint {
+      margin-left: auto;
+      color: #7ee3ff;
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.js" } }
@@ -75,20 +94,21 @@
 <body>
   <div id="canvas-wrap"></div>
   <div id="sheet-head">
-    <div class="kicker">VISUAL DESIGN · CONCEPT SHEET</div>
+    <div class="kicker">VISUAL DESIGN · DAYTIME LOW-POLY STUDIO</div>
     <h1>矩阵追猎：零号协议</h1>
-    <p>v2 程序化 3D 模型 · 角色 / 悬赏怪 / 精英 / Boss / 武器 · 视觉设定稿</p>
+    <p>v3 Low-Poly 科幻视觉设定稿 · 分层关节角色 / 悬赏怪 / 精英 / 反关节 Boss / 5 款独立 3D 武器</p>
   </div>
   <div id="sheet-foot">
-    <span><i style="background:#ffa63d"></i>臂甲 · 重拳 / 击退</span>
-    <span><i style="background:#57c7ff"></i>胸甲 · 满载 / 防御</span>
-    <span><i style="background:#7dffb2"></i>腿甲 · 突刺 / 冲刺</span>
-    <span><i style="background:#ff5c6c"></i>危险 · Boss / 敌方弹幕</span>
-    <span>引擎 Three.js r160（MIT）· 全部模型由代码生成</span>
+    <span><i style="background:#ff9c33"></i>外骨骼臂甲 · 重拳 / 龙息导弹</span>
+    <span><i style="background:#38cfff"></i>外骨骼胸甲 · 弧形反应炉</span>
+    <span><i style="background:#4dffaa"></i>外骨骼腿甲 · 小腿推进器</span>
+    <span><i style="background:#8f7dff"></i>矩阵守卫 · 六边形能量盾</span>
+    <span><i style="background:#ff2e4c"></i>高健（反关节 Boss）</span>
+    <span class="hint">左键拖拽旋转视角 · 滚轮缩放 · 实时骨骼动画</span>
   </div>
   <script type="module">
     import * as THREE from 'three';
-    import { createPlayer, createEnemy } from './src/entities.js';
+    import { createPlayer, createEnemy, createWeaponModel } from './src/entities.js';
     import { makeLabelSprite } from './src/helpers.js';
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -96,94 +116,260 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.28;
+    renderer.toneMappingExposure = 1.12;
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     document.getElementById('canvas-wrap').appendChild(renderer.domElement);
 
+    // 明快白天低多边形展示棚
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x050b14);
-    scene.fog = new THREE.FogExp2(0x050b14, 0.004);
+    scene.background = new THREE.Color(0xdcecf7);
+    scene.fog = new THREE.Fog(0xdcecf7, 68, 185);
 
-    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 300);
-    camera.position.set(3.5, 15, 48);
-    camera.lookAt(3.5, 3, 0);
+    const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 320);
 
-    scene.add(new THREE.HemisphereLight(0x8fc7ff, 0x0b1018, 1.8));
-    const sun = new THREE.DirectionalLight(0xcfe6ff, 3.2);
-    sun.position.set(20, 40, 30);
+    // 白天三点阳光照明
+    const hemi = new THREE.HemisphereLight(0xf2faff, 0x7b96ad, 1.45);
+    scene.add(hemi);
+
+    const sun = new THREE.DirectionalLight(0xfff5e4, 2.75);
+    sun.position.set(24, 46, 32);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    sun.shadow.camera.left = -40;
-    sun.shadow.camera.right = 40;
+    sun.shadow.bias = -0.0005;
+    sun.shadow.camera.left = -42;
+    sun.shadow.camera.right = 42;
     sun.shadow.camera.top = 30;
-    sun.shadow.camera.bottom = -20;
+    sun.shadow.camera.bottom = -24;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 120;
+    sun.shadow.camera.far = 140;
     sun.shadow.camera.updateProjectionMatrix();
     scene.add(sun);
-    const rim = new THREE.DirectionalLight(0x3a5cff, 0.7);
-    rim.position.set(-20, 20, -20);
-    scene.add(rim);
-    const front = new THREE.DirectionalLight(0xfff1dd, 1.4);
-    front.position.set(0, 10, 30);
-    scene.add(front);
 
-    // 地面与背景网格
+    const coolFill = new THREE.DirectionalLight(0x8fd2ff, 1.1);
+    coolFill.position.set(-28, 22, -16);
+    scene.add(coolFill);
+
+    const rim = new THREE.DirectionalLight(0xffffff, 0.8);
+    rim.position.set(0, 14, -36);
+    scene.add(rim);
+
+    // 明快建筑混凝土展台地面 + 清晰网格 + 科技装饰线条
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(180, 80),
-      new THREE.MeshStandardMaterial({ color: 0x08131f, roughness: 0.96, metalness: 0.05 }),
+      new THREE.PlaneGeometry(240, 140),
+      new THREE.MeshStandardMaterial({ color: 0xcbdbe8, roughness: 0.9, metalness: 0.05 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
-    const grid = new THREE.GridHelper(160, 80, 0x1f5577, 0x102a3e);
-    grid.position.y = 0.02;
+    const grid = new THREE.GridHelper(180, 90, 0x6f98b8, 0xa8c2d6);
+    grid.position.y = 0.015;
     grid.material.transparent = true;
-    grid.material.opacity = 0.55;
+    grid.material.opacity = 0.65;
     scene.add(grid);
 
-    // 背景装饰光带
-    const strip = new THREE.Mesh(
-      new THREE.BoxGeometry(60, 0.08, 0.35),
-      new THREE.MeshBasicMaterial({ color: 0x1b6a96, transparent: true, opacity: 0.5 }),
+    // 主展台与武器展台引导光带
+    const mainDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(52, 0.14, 10),
+      new THREE.MeshStandardMaterial({ color: 0xdae7f2, flatShading: true, roughness: 0.78, metalness: 0.12 }),
     );
-    strip.position.set(2, 0.06, -5.5);
-    scene.add(strip);
+    mainDeck.position.set(2.5, 0.07, -1.5);
+    mainDeck.receiveShadow = true;
+    scene.add(mainDeck);
 
-    function addLabel(text, x, y, z, border) {
-      const sprite = makeLabelSprite(text, { height: 1.05, border, fontSize: 46 });
+    const deckTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(52.2, 0.06, 0.28),
+      new THREE.MeshBasicMaterial({ color: 0x00b8e6 }),
+    );
+    deckTrim.position.set(2.5, 0.14, 3.45);
+    scene.add(deckTrim);
+
+    // 背景远景 Low-Poly 能源塔剪影（增强白天科幻空间感）
+    const bgMat = new THREE.MeshStandardMaterial({ color: 0xb7cde0, flatShading: true, roughness: 0.85, metalness: 0.1 });
+    for (let i = -3; i <= 3; i += 1) {
+      const h = 8 + Math.abs(i * 3.7) % 11;
+      const w = 3.2 + (Math.abs(i) % 2) * 1.4;
+      const block = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), bgMat);
+      block.position.set(i * 14, h / 2, -26 - (Math.abs(i) % 3) * 6);
+      scene.add(block);
+    }
+
+    function addPedestal(x, z, radius, accentColor) {
+      const base = new THREE.Mesh(
+        new THREE.CylinderGeometry(radius, radius * 1.12, 0.24, 6),
+        new THREE.MeshStandardMaterial({ color: 0x26384d, flatShading: true, roughness: 0.45, metalness: 0.5 }),
+      );
+      base.position.set(x, 0.22, z);
+      base.castShadow = true;
+      base.receiveShadow = true;
+      scene.add(base);
+
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(radius * 0.96, 0.045, 5, 6),
+        new THREE.MeshBasicMaterial({ color: accentColor }),
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(x, 0.35, z);
+      scene.add(ring);
+    }
+
+    function addLabel(text, x, y, z, border, height = 0.95) {
+      const sprite = makeLabelSprite(text, {
+        height,
+        border,
+        color: '#f2faff',
+        background: 'rgba(8, 18, 30, 0.9)',
+        fontSize: 44,
+        paddingX: 22,
+        paddingY: 10,
+      });
       sprite.position.set(x, y, z);
       scene.add(sprite);
     }
 
-    // 玩家（满配外骨骼）
+    // ============================================================
+    // 第一排：满配主角 + 3 种普通怪 + 精英 + Boss
+    // ============================================================
+    const lineupZ = -1.5;
+
+    // 玩家（满配三件外骨骼 + 左肩龙息导弹荚）
+    addPedestal(-17.5, lineupZ, 1.55, 0xffa63d);
     const player = createPlayer(scene);
-    player.group.position.set(-17, 0, 0);
-    player.group.rotation.y = 0.25;
+    player.group.position.set(-17.5, 0.34, lineupZ);
+    player.group.rotation.y = 0.28;
     player.equipment = { arm: true, chest: true, leg: true };
     player.setEquipmentVisuals();
-    addLabel('回收员 · 岚 / 满配外骨骼', -17, 4.8, 0, 'rgba(87,199,255,0.65)');
+    player.setWeaponVisual();
+    addLabel('回收员 · 少羽 / 满配外骨骼', -17.5, 4.35, lineupZ, 'rgba(56, 228, 255, 0.9)');
 
-    // 三种普通怪 + 精英 + Boss（v2 起固定怪物有专属称呼，并强化了招式）
-    const defs = [
-      { type: 'scavenger', x: -9.5, z: 0, rotation: 0.2, label: '白子轩 / 拾荒者', y: 3.5, border: 'rgba(255,176,122,0.65)' },
-      { type: 'guard', x: -1.5, z: 0, rotation: 0.15, label: '铁砧 / 矩阵守卫', y: 4.1, border: 'rgba(141,123,255,0.65)' },
-      { type: 'guard', x: 6.5, z: 0, elite: true, rotation: 0.1, label: '矩阵裁决者 / 精英', y: 5.0, border: 'rgba(255,209,102,0.7)' },
-      { type: 'hound', x: 13.5, z: 0, rotation: 0.15, label: '赤牙 / 猎犬', y: 3.0, border: 'rgba(255,141,141,0.65)' },
-      { type: 'boss', x: 22.5, z: 0, rotation: 0, label: '重装机甲 · 零号 / Boss', y: 9.3, border: 'rgba(255,77,109,0.8)' },
+    const enemyDefs = [
+      {
+        type: 'scavenger', x: -10.5, z: lineupZ, rotation: 0.22,
+        pedR: 1.45, accent: 0xc96c38, label: '常恒基 / 拾荒者', y: 3.7, border: 'rgba(255, 165, 102, 0.9)',
+        animOpts: { moving: true, speedRatio: 0.45 },
+      },
+      {
+        type: 'guard', x: -3.2, z: lineupZ, rotation: 0.16,
+        pedR: 1.55, accent: 0x8f7dff, label: '潘纪儒 / 矩阵守卫', y: 4.15, border: 'rgba(155, 138, 255, 0.95)',
+        animOpts: { moving: false },
+      },
+      {
+        type: 'guard', x: 4.5, z: lineupZ, elite: true, rotation: 0.12,
+        pedR: 1.9, accent: 0xffb84d, label: '彭程 · 矩阵裁决者 / 精英', y: 5.05, border: 'rgba(255, 198, 92, 0.98)',
+        animOpts: { moving: false },
+      },
+      {
+        type: 'hound', x: 11.8, z: lineupZ, rotation: 0.18,
+        pedR: 1.45, accent: 0xd93b44, label: '白子轩 / 猎犬', y: 3.05, border: 'rgba(255, 118, 128, 0.95)',
+        animOpts: { moving: true, speedRatio: 0.5, enraged: true },
+      },
+      {
+        type: 'boss', x: 21.2, z: lineupZ, rotation: -0.1,
+        pedR: 3.3, accent: 0xff2e4c, label: '高健 / Boss', y: 8.6, border: 'rgba(255, 77, 109, 0.98)',
+        animOpts: { moving: false, phase: 2 },
+      },
     ];
 
-    for (const def of defs) {
+    const animatedEnemies = [];
+    for (const def of enemyDefs) {
+      addPedestal(def.x, def.z, def.pedR, def.accent);
       const enemy = createEnemy(scene, { type: def.type, x: def.x, z: def.z, elite: def.elite });
-      // 设定稿里统一用下方的大标签，隐藏游戏内的小标签/血条
+      enemy.group.position.set(def.x, 0.34, def.z);
+      enemy.group.rotation.y = def.rotation;
+      // 隐藏游戏内自带血条与小称呼，统一使用设定稿标注
       enemy.group.traverse((obj) => {
         if (obj.isSprite) obj.visible = false;
       });
-      enemy.group.rotation.y = def.rotation;
-      addLabel(def.label, def.x, def.y, def.z, def.border);
+      addLabel(def.label, def.x, def.y, def.z, def.border, def.type === 'boss' ? 1.15 : 0.95);
+      animatedEnemies.push({ enemy, animOpts: def.animOpts });
     }
+
+    // ============================================================
+    // 前排：5 款独立 Low-Poly 科幻武器悬浮展台
+    // ============================================================
+    const weaponShowcase = [
+      { id: 'pulse', name: '脉冲步枪 · 自动连射', color: 0x3ce8ff, border: 'rgba(60, 232, 255, 0.95)' },
+      { id: 'rail', name: '磁轨炮 · 蓄力穿透', color: 0xb96eff, border: 'rgba(195, 139, 255, 0.95)' },
+      { id: 'shotgun', name: '等离子霰弹 · 扇形爆发', color: 0xff9a33, border: 'rgba(255, 176, 103, 0.95)' },
+      { id: 'tracker', name: '追踪手枪 · 智能锁定', color: 0x4dff9e, border: 'rgba(125, 255, 178, 0.95)' },
+      { id: 'frost', name: '冰霜发射器 · 低温减速', color: 0x6fefff, border: 'rgba(143, 232, 255, 0.95)' },
+    ];
+
+    const floatingWeapons = [];
+    const weaponZ = 8.4;
+    const weaponStartX = -15.5;
+    const weaponStepX = 7.75;
+
+    weaponShowcase.forEach((item, idx) => {
+      const wx = weaponStartX + idx * weaponStepX;
+      addPedestal(wx, weaponZ, 1.35, item.color);
+
+      // 悬浮光柱
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.68, 0.95, 1.4, 6, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: item.color,
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      beam.position.set(wx, 1.05, weaponZ);
+      scene.add(beam);
+
+      const built = createWeaponModel(item.id);
+      const holder = new THREE.Group();
+      holder.position.set(wx, 1.85, weaponZ);
+      // 放大武器便于设定稿检视细节
+      built.root.scale.setScalar(2.15);
+      // 居中模型重心，侧面向镜头展示清晰剪影
+      built.root.position.set(0, 0, -0.55);
+      holder.add(built.root);
+      holder.rotation.y = Math.PI / 2 - 0.32;
+      scene.add(holder);
+
+      addLabel(item.name, wx, 0.72, weaponZ + 1.9, item.border, 0.72);
+      floatingWeapons.push({ holder, built, idx });
+    });
+
+    // ============================================================
+    // 轻量化相机轨道控制（拖拽旋转 + 滚轮缩放）
+    // ============================================================
+    const aspectScale = Math.max(1, 1.65 / Math.max(0.65, window.innerWidth / window.innerHeight));
+    const orbit = {
+      target: new THREE.Vector3(2.2, 2.7, 1.8),
+      yaw: 0.06,
+      pitch: 0.3,
+      dist: Math.min(72, Math.round(41 * aspectScale)),
+      dragging: false,
+      lastX: 0,
+      lastY: 0,
+      touched: false,
+    };
+
+    const wrap = document.getElementById('canvas-wrap');
+    wrap.addEventListener('pointerdown', (e) => {
+      orbit.dragging = true;
+      orbit.touched = true;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+    });
+    window.addEventListener('pointerup', () => { orbit.dragging = false; });
+    window.addEventListener('pointermove', (e) => {
+      if (!orbit.dragging) return;
+      const dx = e.clientX - orbit.lastX;
+      const dy = e.clientY - orbit.lastY;
+      orbit.lastX = e.clientX;
+      orbit.lastY = e.clientY;
+      orbit.yaw -= dx * 0.0055;
+      orbit.pitch = Math.max(0.08, Math.min(1.1, orbit.pitch + dy * 0.0045));
+    });
+    wrap.addEventListener('wheel', (e) => {
+      orbit.touched = true;
+      orbit.dist = Math.max(16, Math.min(72, orbit.dist + e.deltaY * 0.025));
+    }, { passive: true });
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / window.innerHeight;
@@ -191,11 +377,56 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    function animate() {
-      requestAnimationFrame(animate);
+    // ============================================================
+    // 实时渲染与角色/武器动画循环
+    // ============================================================
+    let lastNow = performance.now();
+    let elapsed = 0;
+
+    function tick(now) {
+      requestAnimationFrame(tick);
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
+      lastNow = now;
+      elapsed += dt;
+
+      // 主角呼吸、轻微瞄准摆动
+      player.animate(dt, {
+        moving: false,
+        aimPitch: Math.sin(elapsed * 0.9) * 0.14,
+        aiming: Math.sin(elapsed * 0.45) > 0.3,
+        time: elapsed,
+      });
+
+      // 全体敌人实时待机 / 步态 / Boss 反应核心旋转与导弹荚展开动画
+      for (const item of animatedEnemies) {
+        item.enemy.animate(dt, { ...item.animOpts, time: elapsed });
+      }
+
+      // 5 把武器悬浮自转展示，磁轨炮线圈轻柔脉动
+      for (const fw of floatingWeapons) {
+        fw.holder.position.y = 1.85 + Math.sin(elapsed * 2.1 + fw.idx * 0.9) * 0.14;
+        fw.holder.rotation.y = Math.PI / 2 + Math.sin(elapsed * 0.65 + fw.idx * 0.7) * 0.55;
+        if (fw.built.railCoils && fw.built.railCoils.length) {
+          fw.built.railCoils.forEach((coil, ci) => {
+            coil.material.emissiveIntensity = 1.5 + 1.4 * (0.5 + 0.5 * Math.sin(elapsed * 5 - ci * 0.9));
+          });
+        }
+      }
+
+      // 相机平滑定位（未交互时轻微呼吸摆动）
+      const activeYaw = orbit.touched ? orbit.yaw : orbit.yaw + Math.sin(elapsed * 0.25) * 0.08;
+      const cosP = Math.cos(orbit.pitch);
+      camera.position.set(
+        orbit.target.x + Math.sin(activeYaw) * cosP * orbit.dist,
+        orbit.target.y + Math.sin(orbit.pitch) * orbit.dist,
+        orbit.target.z + Math.cos(activeYaw) * cosP * orbit.dist,
+      );
+      camera.lookAt(orbit.target);
+
       renderer.render(scene, camera);
     }
-    animate();
+
+    tick(lastNow);
   </script>
 </body>
 </html>

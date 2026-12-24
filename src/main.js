@@ -8,7 +8,7 @@ import {
 } from './helpers.js';
 import { createWorld } from './world.js';
 import {
-  createPlayer, createEnemy, createProjectileMesh, createPickupMesh,
+  createPlayer, createEnemy, createProjectileMesh, createPickupMesh, createShatterPieces,
 } from './entities.js';
 import { drawMap } from './minimap.js';
 import { SoundManager } from './audio.js';
@@ -20,7 +20,7 @@ import {
 // DOM 引用
 // ============================================================
 const $ = (id) => document.getElementById(id);
-// 低画质模式：?lowfx=1（用于自动化测试与低配设备；关闭阴影、抗锯齿，像素比固定为 1）
+// 低画质模式：?lowfx=1（用于自动化测试与低配设备；关闭阴影、抗锯齿、漂浮微粒）
 const LOW_FX = new URLSearchParams(window.location.search).has('lowfx');
 const audio = new SoundManager();
 
@@ -57,6 +57,7 @@ const dom = {
   bossPhase: $('boss-phase'),
   bossFill: $('boss-fill'),
   cameraModeLabel: $('camera-mode'),
+  lockHint: $('lock-hint'),
   weaponPrimary: $('weapon-primary'),
   weaponPrimaryName: $('weapon-primary-name'),
   weaponPrimaryAmmo: $('weapon-primary-ammo'),
@@ -93,9 +94,12 @@ const dom = {
   defeatStats: $('defeat-stats'),
   toast: $('toast'),
   hurt: $('hurt-vignette'),
+  adsVignette: $('ads-vignette'),
   floatLayer: $('float-layer'),
   killPop: $('kill-pop'),
   crosshair: $('crosshair'),
+  chRingFill: $('ch-ring-fill'),
+  chHit: $('ch-hit'),
   fatal: $('fatal'),
   fatalText: $('fatal-text'),
 };
@@ -127,7 +131,7 @@ const state = {
   respawnTimer: 0,
   victoryTimer: 0,
   nearBase: false,
-  cameraMode: 'follow',
+  cameraMode: 'shoulder', // 默认真·越肩 TPS；按 C 切换跟随俯视
   damageTaken: 0,
   combo: 0,
   comboTimer: 0,
@@ -136,21 +140,49 @@ const state = {
   shopTab: 'gear',
 };
 
+// 真·第三人称越肩 TPS 相机与射击手感状态
+const tps = {
+  yaw: Math.PI,          // Math.PI 朝北（-Z），鼠标右移 yaw 减小转向东（+X）
+  pitch: -0.06,          // 负值俯看、正值仰看
+  shoulderSide: 1,       // +1 右肩，-1 左肩（V 键切换）
+  shoulderLerp: 1,
+  ads: false,            // 右键按住开镜拉近（经典 PC 射击）
+  adsBlend: 0,
+  pointerLocked: false,
+  recoilPitch: 0,
+  recoilSpread: 0,
+  sensitivity: 0.0022,
+  aimingEnemy: false,
+  hitMarkerTimer: 0,
+  hitMarkerKill: false,
+  moveForward: 0,
+  moveStrafe: 0,
+  isMoving: false,
+  moveSpeedRatio: 0,
+};
+
 const keys = new Set();
-const mouse = { ndc: new THREE.Vector2(0, 0.35), down: false };
+const mouse = { ndc: new THREE.Vector2(0, 0.35), down: false, rightDown: false };
 
 const raycaster = new THREE.Raycaster();
+const camRaycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const aimPoint = new THREE.Vector3();
 const tmpVec = new THREE.Vector3();
+const tmpVec2 = new THREE.Vector3();
+const tmpVec3 = new THREE.Vector3();
+const muzzlePos = new THREE.Vector3();
 const yAxis = new THREE.Vector3(0, 1, 0);
+const centerNdc = new THREE.Vector2(0, 0);
 
-// 两种固定视角：跟随（导航）与越肩（瞄准感更强）
-const CAMERA_MODES = {
-  follow: { offset: new THREE.Vector3(0, 24, 26), look: new THREE.Vector3(0, 1.4, -7), fov: 52 },
-  shoulder: { offset: new THREE.Vector3(1.4, 4.6, 9.2), look: new THREE.Vector3(0, 1.6, -8.5), fov: 58 },
+// 俯视跟随视角参数（按 C 切换）
+const FOLLOW_CAMERA = {
+  offset: new THREE.Vector3(0, 23, 24),
+  look: new THREE.Vector3(0, 1.4, -6),
+  fov: 50,
 };
 const camTarget = new THREE.Vector3();
+const CH_RING_CIRCUMFERENCE = 150.8;
 
 let toastTimer = 0;
 let killPopTimer = 0;
@@ -187,7 +219,7 @@ function setupRenderer() {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = !LOW_FX;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.id = 'game-canvas';
@@ -203,34 +235,36 @@ function setupRenderer() {
 
 function setupScene() {
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.1, 400);
-  camera.position.set(0, 40, 60);
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.12, 420);
+  camera.position.set(0, 34, 58);
 
-  const hemi = new THREE.HemisphereLight(0xd5efff, 0x516c7c, 1.85);
+  // 明快白昼三点光照（投影仪高对比、阴影通透不死黑）
+  const hemi = new THREE.HemisphereLight(0xd4f0ff, 0x8ea9bd, 1.55);
   scene.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xfff0db, 3.2);
-  sun.position.set(30, 60, 20);
+  const sun = new THREE.DirectionalLight(0xfff5e2, 2.75);
+  sun.position.set(42, 68, 34);
   sun.castShadow = !LOW_FX;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.bias = -0.0005;
+  sun.shadow.bias = -0.00045;
+  sun.shadow.normalBias = 0.04;
   const sc = sun.shadow.camera;
-  sc.left = -62;
-  sc.right = 62;
-  sc.top = 62;
-  sc.bottom = -62;
+  sc.left = -66;
+  sc.right = 66;
+  sc.top = 66;
+  sc.bottom = -66;
   sc.near = 1;
-  sc.far = 200;
+  sc.far = 210;
   sc.updateProjectionMatrix();
   scene.add(sun);
 
-  const fill = new THREE.DirectionalLight(0x8fc7ff, 1.0);
-  fill.position.set(-30, 30, -30);
+  const fill = new THREE.DirectionalLight(0x9bd4ff, 0.85);
+  fill.position.set(-36, 30, -38);
   scene.add(fill);
 
-  world = createWorld(scene);
+  world = createWorld(scene, { lowFx: LOW_FX });
   player = createPlayer(scene);
-  camTarget.copy(player.pos).add(CAMERA_MODES[state.cameraMode].look);
+  camTarget.copy(player.pos).add(new THREE.Vector3(0, 1.8, -10));
 }
 
 function populateStory() {
@@ -263,6 +297,7 @@ function update(dt) {
   if (state.phase === 'playing') {
     if (!state.paused) {
       state.time += dt;
+      updateTpsRecoil(dt);
       updatePlayer(dt);
       updateEnemies(dt);
       updateSpawners(dt);
@@ -284,11 +319,163 @@ function update(dt) {
     if (state.respawnTimer <= 0) respawnPlayer();
   }
 
-  state.shake = Math.max(0, state.shake - dt * 2.4);
+  if (tps.hitMarkerTimer > 0) {
+    tps.hitMarkerTimer = Math.max(0, tps.hitMarkerTimer - dt);
+  }
+
+  state.shake = Math.max(0, state.shake - dt * 2.5);
   updateCamera(dt);
   updateEnemyLabelScales();
   syncHud();
   updateMapViews();
+}
+
+// ============================================================
+// TPS 后坐力与 3D 准星瞄准
+// ============================================================
+function updateTpsRecoil(dt) {
+  tps.recoilPitch = Math.max(0, tps.recoilPitch - dt * (0.28 + tps.recoilPitch * 6.5));
+  tps.recoilSpread = Math.max(0, tps.recoilSpread - dt * (26 + tps.recoilSpread * 5.2));
+}
+
+function isAdsActive() {
+  return state.phase === 'playing'
+    && !state.paused
+    && state.cameraMode === 'shoulder'
+    && tps.ads
+    && player.alive
+    && player.weapons.activeSlot !== 'melee'
+    && player.reloadTimer <= 0;
+}
+
+/** 射线与敌人圆柱/包围球求交（极快，保证越肩 TPS 中心准星精准锁定目标） */
+function raycastEnemies(ray) {
+  let closestT = Infinity;
+  let hitEnemy = null;
+
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    const h = e.height * (e.baseScale || 1);
+    const r = Math.max(0.7, e.radius * 1.12);
+    const centerY = h * 0.52;
+    const cx = e.pos.x;
+    const cz = e.pos.z;
+
+    // 射线到垂直轴 (cx, y, cz) 的最近点投影
+    const ox = ray.origin.x - cx;
+    const oz = ray.origin.z - cz;
+    const dx = ray.direction.x;
+    const dz = ray.direction.z;
+    const a = dx * dx + dz * dz;
+    let t = 0;
+    if (a > 1e-6) {
+      t = -(ox * dx + oz * dz) / a;
+    }
+    if (t < 1.2 || t >= closestT) continue;
+
+    const px = ox + dx * t;
+    const pz = oz + dz * t;
+    const d2 = px * px + pz * pz;
+    if (d2 > r * r) continue;
+
+    const hitY = ray.origin.y + ray.direction.y * t;
+    if (hitY < -0.25 || hitY > h + 0.45) continue;
+
+    // 略微前移到圆柱表面，让瞄准落点贴近敌人身体正面
+    const surfaceT = Math.max(1.2, t - Math.sqrt(Math.max(0, r * r - d2)) * 0.45);
+    if (surfaceT < closestT) {
+      closestT = surfaceT;
+      hitEnemy = e;
+    }
+  }
+
+  if (!hitEnemy) return null;
+  return {
+    enemy: hitEnemy,
+    distance: closestT,
+    point: ray.origin.clone().addScaledVector(ray.direction, closestT),
+  };
+}
+
+function updateAimPoint() {
+  const p = player;
+  tps.aimingEnemy = false;
+
+  if (state.cameraMode === 'shoulder') {
+    raycaster.setFromCamera(centerNdc, camera);
+    const ray = raycaster.ray;
+
+    // 最小有效落点距离：保证在玩家身体前方，避免贴墙时子弹向后拐
+    const minDist = camera.position.distanceTo(tmpVec2.set(p.pos.x, 1.5, p.pos.z)) + 1.4;
+    let bestDist = 75;
+    let bestPoint = ray.origin.clone().addScaledVector(ray.direction, bestDist);
+
+    // 1. 检测敌人
+    const enemyHit = raycastEnemies(ray);
+    if (enemyHit && enemyHit.distance >= minDist * 0.65 && enemyHit.distance < bestDist) {
+      bestDist = enemyHit.distance;
+      bestPoint.copy(enemyHit.point);
+      tps.aimingEnemy = true;
+    }
+
+    // 2. 检测场景实心掩体/墙体
+    if (world.shootableObstacles && world.shootableObstacles.length > 0) {
+      const obsHits = raycaster.intersectObjects(world.shootableObstacles, false);
+      for (const h of obsHits) {
+        if (h.distance < minDist * 0.7) continue;
+        if (h.distance < bestDist) {
+          bestDist = h.distance;
+          bestPoint.copy(h.point);
+          tps.aimingEnemy = false;
+        }
+        break;
+      }
+    }
+
+    // 3. 检测地面 y = 0
+    const groundHit = ray.intersectPlane(groundPlane, tmpVec3);
+    if (groundHit) {
+      const gd = camera.position.distanceTo(groundHit);
+      if (gd >= minDist * 0.7 && gd < bestDist) {
+        bestDist = gd;
+        bestPoint.copy(groundHit);
+        tps.aimingEnemy = false;
+      }
+    }
+
+    aimPoint.copy(bestPoint);
+
+    // 角色朝向：优先对准瞄准点水平方向，近距离时对齐镜头前向
+    const adx = aimPoint.x - p.pos.x;
+    const adz = aimPoint.z - p.pos.z;
+    if (adx * adx + adz * adz > 4.0) {
+      p.facing.set(adx, 0, adz).normalize();
+    } else {
+      p.facing.set(Math.sin(tps.yaw), 0, Math.cos(tps.yaw)).normalize();
+    }
+    p.group.rotation.y = Math.atan2(p.facing.x, p.facing.z);
+    return;
+  }
+
+  // 跟随俯视模式：经典鼠标地面射线瞄准
+  raycaster.setFromCamera(mouse.ndc, camera);
+  const hit = raycaster.ray.intersectPlane(groundPlane, aimPoint);
+  if (!hit) aimPoint.copy(p.pos).addScaledVector(p.facing, 10);
+  const adx = aimPoint.x - p.pos.x;
+  const adz = aimPoint.z - p.pos.z;
+  if (adx * adx + adz * adz > 0.25) {
+    p.facing.set(adx, 0, adz).normalize();
+  }
+  p.group.rotation.y = Math.atan2(p.facing.x, p.facing.z);
+
+  // 俯视模式下悬停敌人也高亮准星
+  for (const e of enemies) {
+    if (!e.alive) continue;
+    if (dist2D(aimPoint, e.pos) <= e.radius + 1.1) {
+      tps.aimingEnemy = true;
+      break;
+    }
+  }
 }
 
 // ============================================================
@@ -306,19 +493,12 @@ function updatePlayer(dt) {
   p.hitFlash = Math.max(0, p.hitFlash - dt * 2.2);
   if (!p.alive) return;
 
-  // 鼠标瞄准点（射线与地面 y=0 求交）
-  raycaster.setFromCamera(mouse.ndc, camera);
-  const hit = raycaster.ray.intersectPlane(groundPlane, aimPoint);
-  if (!hit) aimPoint.copy(p.pos).addScaledVector(p.facing, 10);
-  const adx = aimPoint.x - p.pos.x;
-  const adz = aimPoint.z - p.pos.z;
-  if (adx * adx + adz * adz > 0.25) {
-    p.facing.set(adx, 0, adz).normalize();
-  }
-  p.group.rotation.y = Math.atan2(p.facing.x, p.facing.z);
+  updateAimPoint();
 
-  // 移动 / 冲刺
   const mv = getMoveDir();
+  const adsNow = isAdsActive();
+  const speedScale = adsNow ? 0.72 : 1.0;
+
   if (p.dashTime > 0) {
     p.dashTime -= dt;
     p.pos.x += p.dashDir.x * p.dashSpeed * dt;
@@ -328,18 +508,61 @@ function updatePlayer(dt) {
 
     p.trailTimer -= dt;
     if (p.trailTimer <= 0) {
-      p.trailTimer = 0.05;
-      spawnRing(p.pos, p.equipment.leg ? 0x7dffb2 : 0x57c7ff, 1.5, 0.24);
+      p.trailTimer = 0.045;
+      spawnRing(p.pos, p.equipment.leg ? 0x4dffaa : 0x38d0ff, 1.5, 0.24);
     }
   } else if (mv.moving) {
-    p.pos.x += mv.x * p.speed * dt;
-    p.pos.z += mv.z * p.speed * dt;
+    p.pos.x += mv.x * p.speed * speedScale * dt;
+    p.pos.z += mv.z * p.speed * speedScale * dt;
     resolveCircleCollisions(p.pos, COMBAT.playerRadius, world.colliders, ARENA.bounds);
   }
   p.pos.y = 0;
 
+  // 计算角色本地前向/侧向移动分量，驱动关节步态动画
+  tps.isMoving = mv.moving || p.dashTime > 0;
+  if (mv.moving) {
+    const fx = p.facing.x;
+    const fz = p.facing.z;
+    const rx = -fz;
+    const rz = fx;
+    tps.moveForward = mv.x * fx + mv.z * fz;
+    tps.moveStrafe = mv.x * rx + mv.z * rz;
+    tps.moveSpeedRatio = (p.speed * speedScale) / PLAYER_BASE_SPEED;
+  } else {
+    tps.moveForward = 0;
+    tps.moveStrafe = 0;
+    tps.moveSpeedRatio = 0;
+  }
+
   // 当前武器逻辑（射击、蓄力、换弹、拳击）
   updateWeapons(dt);
+
+  // 驱动玩家 Low-Poly 关节动画
+  const activeGunId = getActiveGunId();
+  const reloadDuration = p.reloadWeapon ? weaponReloadTime(p.reloadWeapon) : 1;
+  const reloadProgress = p.reloadTimer > 0 ? clamp(1 - p.reloadTimer / reloadDuration, 0, 1) : 0;
+  const chargeMax = activeGunId && WEAPONS[activeGunId]?.chargeTime ? WEAPONS[activeGunId].chargeTime : 1;
+  const chargeRatio = p.charging ? clamp(p.chargeTime / chargeMax, 0, 1) : 0;
+  const aimPitch = state.cameraMode === 'shoulder'
+    ? clamp(tps.pitch + tps.recoilPitch * 0.6, -0.45, 0.45)
+    : 0;
+
+  p.animate(dt, {
+    moving: tps.isMoving,
+    moveSpeedRatio: p.dashTime > 0 ? 1.8 : tps.moveSpeedRatio,
+    moveForward: tps.moveForward,
+    moveStrafe: tps.moveStrafe,
+    aimPitch,
+    aiming: adsNow,
+    dashing: p.dashTime > 0,
+    reloading: p.reloadTimer > 0,
+    reloadProgress,
+    charging: p.charging,
+    chargeRatio,
+    melee: p.weapons.activeSlot === 'melee',
+    hitFlash: p.hitFlash,
+    time: state.time,
+  });
 
   // 蓝图箱：靠近自动开启
   for (const crate of world.crates) {
@@ -350,13 +573,36 @@ function updatePlayer(dt) {
   state.nearBase = dist2D(p.pos, world.basePosition) < COMBAT.baseInteractRadius;
 }
 
+const PLAYER_BASE_SPEED = 6.2;
+
 function getMoveDir() {
+  let forwardInput = 0;
+  let rightInput = 0;
+  if (keys.has('KeyW') || keys.has('ArrowUp')) forwardInput += 1;
+  if (keys.has('KeyS') || keys.has('ArrowDown')) forwardInput -= 1;
+  if (keys.has('KeyD') || keys.has('ArrowRight')) rightInput += 1;
+  if (keys.has('KeyA') || keys.has('ArrowLeft')) rightInput -= 1;
+
+  if (forwardInput === 0 && rightInput === 0) {
+    return { x: 0, z: 0, moving: false };
+  }
+
   let x = 0;
   let z = 0;
-  if (keys.has('KeyW') || keys.has('ArrowUp')) z -= 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) z += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) x -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) x += 1;
+  if (state.cameraMode === 'shoulder') {
+    // TPS 模式：WASD 严格相对当前镜头水平朝向（与和平精英一致）
+    const fx = Math.sin(tps.yaw);
+    const fz = Math.cos(tps.yaw);
+    const rx = -fz;
+    const rz = fx;
+    x = fx * forwardInput + rx * rightInput;
+    z = fz * forwardInput + rz * rightInput;
+  } else {
+    // 俯视跟随模式：世界北/南/东/西移动
+    x = rightInput;
+    z = -forwardInput;
+  }
+
   const len = Math.hypot(x, z);
   if (len > 0) {
     x /= len;
@@ -444,6 +690,7 @@ function switchWeaponSlot(slot) {
   p.weapons.activeSlot = slot;
   cancelCharge();
   cancelReload();
+  if (slot === 'melee') tps.ads = false;
   p.fireCooldown = Math.max(p.fireCooldown, 0.12);
   p.setWeaponVisual();
   audio.play('weapon_switch');
@@ -533,26 +780,55 @@ function tryFireGun(weaponId, chargeRatio = 1) {
   }
 
   const atkValue = weaponDamage(weaponId, chargeRatio);
-  const baseDir = p.facing.clone().setY(0).normalize();
   const pellets = w.pellets || 1;
   const spread = w.spread || 0;
+  const adsNow = isAdsActive();
+
+  // 精确从当前武器枪口发射
+  p.getMuzzleWorldPos(muzzlePos);
+  let baseDir;
+  if (state.cameraMode === 'shoulder') {
+    baseDir = aimPoint.clone().sub(muzzlePos);
+    if (baseDir.lengthSq() < 0.01) baseDir.copy(p.facing).setY(0);
+    baseDir.normalize();
+  } else {
+    muzzlePos.set(p.pos.x + p.facing.x * 1.1, 1.45, p.pos.z + p.facing.z * 1.1);
+    baseDir = p.facing.clone().setY(0).normalize();
+  }
 
   for (let i = 0; i < pellets; i += 1) {
-    const angle = pellets > 1 ? (i - (pellets - 1) / 2) * spread : 0;
-    const dir = baseDir.clone().applyAxisAngle(yAxis, angle).normalize();
+    const dir = baseDir.clone();
+    if (pellets > 1) {
+      const yawSpread = (i - (pellets - 1) / 2) * spread * (adsNow ? 0.72 : 1.0);
+      dir.applyAxisAngle(yAxis, yawSpread);
+      if (state.cameraMode === 'shoulder') {
+        dir.y += (Math.random() - 0.5) * 0.045;
+      }
+      dir.normalize();
+    } else if (state.cameraMode === 'shoulder' && !adsNow && weaponId === 'pulse') {
+      // 腰射极轻微自然散布，开镜绝对精准
+      dir.applyAxisAngle(yAxis, (Math.random() - 0.5) * 0.018);
+      dir.y += (Math.random() - 0.5) * 0.012;
+      dir.normalize();
+    }
+
     const mesh = createProjectileMesh(
       scene,
       w.color,
       w.radius + (w.fireMode === 'charge' ? chargeRatio * 0.14 : 0),
       false,
+      weaponId,
     );
-    mesh.position.set(p.pos.x + dir.x * 1.1, 1.5, p.pos.z + dir.z * 1.1);
+    mesh.position.copy(muzzlePos);
+    const vel = dir.clone().multiplyScalar(w.speed);
+    mesh.lookAt(tmpVec2.copy(muzzlePos).add(vel));
+
     projectiles.push({
       mesh,
       owner: 'player',
       atk: atkValue,
       radius: w.radius,
-      vel: dir.multiplyScalar(w.speed),
+      vel,
       life: w.life,
       ultimate: false,
       knockback: w.knockback || 0,
@@ -569,12 +845,30 @@ function tryFireGun(weaponId, chargeRatio = 1) {
 
   p.weapons.ammo[weaponId] = ammo - 1;
   p.fireCooldown = w.cooldown;
-  if (w.fireMode === 'charge') {
-    spawnRing(p.pos, w.color, 2.2, 0.25);
-    state.shake = Math.max(state.shake, 0.18);
+
+  // 角色枪械后坐力动画 + TPS 镜头后坐力 + 准星扩散 + 武器专属枪口特效
+  const recoilMult = adsNow ? 0.65 : 1.0;
+  if (weaponId === 'rail') {
+    p.triggerRecoil(1.45);
+    tps.recoilPitch = Math.min(0.14, tps.recoilPitch + (0.042 + chargeRatio * 0.032) * recoilMult);
+    tps.recoilSpread = Math.min(20, tps.recoilSpread + 13 * recoilMult);
+    spawnRing(p.pos, w.color, 2.3, 0.25);
+    const beamEnd = muzzlePos.clone().addScaledVector(baseDir, 44);
+    spawnBeam(muzzlePos, beamEnd, w.color, 0.11 + chargeRatio * 0.1, 0.26);
+    state.shake = Math.max(state.shake, 0.2);
+  } else if (weaponId === 'shotgun') {
+    p.triggerRecoil(1.3);
+    tps.recoilPitch = Math.min(0.13, tps.recoilPitch + 0.045 * recoilMult);
+    tps.recoilSpread = Math.min(22, tps.recoilSpread + 15 * recoilMult);
+    spawnHitParticles(muzzlePos, 0xffc67a, 6);
+    state.shake = Math.max(state.shake, 0.11);
   } else {
+    p.triggerRecoil(weaponId === 'pulse' ? 0.72 : 0.62);
+    tps.recoilPitch = Math.min(0.08, tps.recoilPitch + 0.011 * recoilMult);
+    tps.recoilSpread = Math.min(18, tps.recoilSpread + 4.4 * recoilMult);
     state.shake = Math.max(state.shake, 0.025);
   }
+
   audio.play(w.sfx);
   if (p.weapons.ammo[weaponId] <= 0) startReload();
   return true;
@@ -644,6 +938,7 @@ function tryPunch() {
   p.punchCombo = (index + 1) % MELEE.combos.length;
   p.punchCooldown = MELEE.cooldown;
   p.punchTimer = MELEE.resetTime;
+  p.triggerPunch(index);
 
   const atk = p.atk * combo.mult * (p.equipment.arm ? MELEE.armBonus : 1);
   const range = MELEE.range + (p.equipment.arm ? 0.2 : 0);
@@ -690,28 +985,40 @@ function tryUltimate() {
   if (p.ultimateCooldown > 0) return;
 
   p.ultimateCooldown = COMBAT.ultimateCooldown;
-  const dir = p.facing.clone().setY(0).normalize();
+  const startPos = new THREE.Vector3(p.pos.x + p.facing.x * 1.1, 1.85, p.pos.z + p.facing.z * 1.1);
+  let dir;
+  if (state.cameraMode === 'shoulder') {
+    dir = aimPoint.clone().sub(startPos);
+    if (dir.lengthSq() < 0.01) dir.copy(p.facing).setY(0);
+    dir.normalize();
+  } else {
+    dir = p.facing.clone().setY(0).normalize();
+  }
+
   const mesh = createProjectileMesh(scene, 0xff7a2f, 0.62, true);
-  mesh.position.set(p.pos.x + dir.x * 1.3, 1.6, p.pos.z + dir.z * 1.3);
+  mesh.position.copy(startPos);
+  const vel = dir.multiplyScalar(28);
+  mesh.lookAt(tmpVec2.copy(startPos).add(vel));
+
   projectiles.push({
     mesh,
     owner: 'player',
     atk: p.atk * COMBAT.ultimateAtkMultiplier,
     radius: 0.7,
-    vel: dir.multiplyScalar(28),
-    life: 1.3,
+    vel,
+    life: 1.4,
     ultimate: true,
     knockback: 0,
     exploded: false,
   });
   spawnRing(p.pos, 0xffa63d, 2.4, 0.35);
-  state.shake = Math.max(state.shake, 0.2);
+  state.shake = Math.max(state.shake, 0.22);
   audio.play('ult');
   showToast('龙息弹！', 700);
 }
 
 // ============================================================
-// 敌人 AI
+// 敌人 AI 与关节动画
 // ============================================================
 function updateEnemies(dt) {
   for (const e of enemies) {
@@ -732,91 +1039,107 @@ function updateEnemies(dt) {
     }
 
     e.hitFlash = Math.max(0, e.hitFlash - dt * 5);
-    e.group.scale.setScalar(e.baseScale * (1 + e.hitFlash * 0.07));
+    e.group.scale.setScalar(e.baseScale * (1 + e.hitFlash * 0.06));
 
+    const prevX = e.pos.x;
+    const prevZ = e.pos.z;
     const dx = player.pos.x - e.pos.x;
     const dz = player.pos.z - e.pos.z;
     const d = Math.max(0.001, Math.hypot(dx, dz));
 
     if (e.isBoss) {
       updateBoss(e, dt, d, dx, dz, slow);
-      continue;
-    }
-
-    if (!e.aggro) {
+    } else if (!e.aggro) {
       if (player.alive && d < e.aggroRange) e.aggro = true;
-      else continue;
-    }
-    if (!player.alive) continue;
-    if (d > 58) {
-      e.aggro = false;
-      continue;
-    }
+    } else if (player.alive) {
+      if (d > 58) {
+        e.aggro = false;
+      } else {
+        e.attackTimer -= dt;
+        e.group.rotation.y = Math.atan2(dx, dz);
+        const ux = dx / d;
+        const uz = dz / d;
 
-    e.attackTimer -= dt;
-    e.group.rotation.y = Math.atan2(dx, dz);
-    const ux = dx / d;
-    const uz = dz / d;
+        if (e.ranged) {
+          if (e.burst) e.burstTimer -= dt;
+          const sp = e.speed * slow;
+          if (d > e.preferredRange + 2) moveEnemyDir(e, ux, uz, sp * dt);
+          else if (d < e.preferredRange - 2) moveEnemyDir(e, -ux, -uz, sp * dt);
+          else moveEnemyDir(e, -uz * e.strafeDir, ux * e.strafeDir, sp * 0.55 * dt);
 
-    if (e.ranged) {
-      if (e.burst) e.burstTimer -= dt;
-      let sp = e.speed * slow;
-      if (d > e.preferredRange + 2) moveEnemyDir(e, ux, uz, sp * dt);
-      else if (d < e.preferredRange - 2) moveEnemyDir(e, -ux, -uz, sp * dt);
-      else moveEnemyDir(e, -uz * e.strafeDir, ux * e.strafeDir, sp * 0.55 * dt);
+          if (e.burst && e.burstTimer <= 0 && d < e.attackRange) {
+            e.burstTimer = e.burstCooldown;
+            e.attackTimer = Math.max(e.attackTimer, 0.65);
+            e.triggerAttackAnim();
+            fireEnemySpread(e, e.burstCount, e.burstSpread);
+          } else if (e.attackTimer <= 0 && d < e.attackRange) {
+            e.attackTimer = e.attackCooldown;
+            e.triggerAttackAnim();
+            spawnEnemyProjectileDir(e, ux, uz, 0.9);
+          }
+        } else {
+          let sp = e.speed * slow;
+          if (e.enrage && !e.enraged && e.hp <= e.maxHp * e.enrageThreshold) {
+            e.enraged = true;
+            spawnRing(e.pos, 0xff6b4a, 2.2, 0.4);
+          }
+          if (e.enraged) sp *= e.enrageSpeed;
 
-      if (e.burst && e.burstTimer <= 0 && d < e.attackRange) {
-        e.burstTimer = e.burstCooldown;
-        e.attackTimer = Math.max(e.attackTimer, 0.65);
-        fireEnemySpread(e, e.burstCount, e.burstSpread);
-      } else if (e.attackTimer <= 0 && d < e.attackRange) {
-        e.attackTimer = e.attackCooldown;
-        spawnEnemyProjectileDir(e, ux, uz, 0.9);
-      }
-    } else {
-      let sp = e.speed * slow;
-      if (e.enrage && !e.enraged && e.hp <= e.maxHp * e.enrageThreshold) {
-        e.enraged = true;
-        spawnRing(e.pos, 0xff6b4a, 2.2, 0.4);
-      }
-      if (e.enraged) sp *= e.enrageSpeed;
+          if (e.dasher) {
+            e.dashTimer -= dt;
+            if (e.dashing) {
+              e.dashTime -= dt;
+              if (e.dashTime <= 0) e.dashing = false;
+              sp *= e.dashMultiplier;
+            } else if (e.dashTimer <= 0 && d > 4 && d < 16) {
+              e.dashing = true;
+              e.dashTime = 0.35;
+              e.dashTimer = 3.0;
+            }
+          }
 
-      if (e.dasher) {
-        e.dashTimer -= dt;
-        if (e.dashing) {
-          e.dashTime -= dt;
-          if (e.dashTime <= 0) e.dashing = false;
-          sp *= e.dashMultiplier;
-        } else if (e.dashTimer <= 0 && d > 4 && d < 16) {
-          e.dashing = true;
-          e.dashTime = 0.35;
-          e.dashTimer = 3.0;
+          if (e.leaper) {
+            e.leapTimer -= dt;
+            if (e.leaping) {
+              e.leapTime -= dt;
+              if (e.leapTime <= 0) e.leaping = false;
+              sp *= e.leapMultiplier;
+            } else if (e.leapTimer <= 0 && d > 3.5 && d < 12) {
+              e.leaping = true;
+              e.leapTime = e.leapDuration;
+              e.leapTimer = e.leapCooldown;
+            }
+          }
+
+          if (d > e.attackRange * 0.85) moveEnemyDir(e, ux, uz, sp * dt);
+          if (d <= e.attackRange && e.attackTimer <= 0) {
+            e.attackTimer = e.attackCooldown * (e.enraged ? e.enrageCooldown : 1);
+            e.triggerAttackAnim();
+            const dmg = damageAfterDefense(e.atk, player.def);
+            damagePlayer(dmg, e.name);
+            spawnRing(player.pos, 0xff5c6c, 1.8, 0.28);
+            spawnHitParticles(new THREE.Vector3(player.pos.x, 1.6, player.pos.z), 0xff6b7a, 5);
+            state.shake = Math.max(state.shake, 0.18);
+          }
         }
       }
-
-      if (e.leaper) {
-        e.leapTimer -= dt;
-        if (e.leaping) {
-          e.leapTime -= dt;
-          if (e.leapTime <= 0) e.leaping = false;
-          sp *= e.leapMultiplier;
-        } else if (e.leapTimer <= 0 && d > 3.5 && d < 12) {
-          e.leaping = true;
-          e.leapTime = e.leapDuration;
-          e.leapTimer = e.leapCooldown;
-        }
-      }
-
-      if (d > e.attackRange * 0.85) moveEnemyDir(e, ux, uz, sp * dt);
-      if (d <= e.attackRange && e.attackTimer <= 0) {
-        e.attackTimer = e.attackCooldown * (e.enraged ? e.enrageCooldown : 1);
-        const dmg = damageAfterDefense(e.atk, player.def);
-        damagePlayer(dmg, e.name);
-        spawnRing(player.pos, 0xff5c6c, 1.8, 0.28);
-        spawnHitParticles(new THREE.Vector3(player.pos.x, 1.6, player.pos.z), 0xff6b7a, 5);
-        state.shake = Math.max(state.shake, 0.18);
-      }
     }
+
+    // 驱动敌人 Low-Poly 关节动画
+    const moved = Math.hypot(e.pos.x - prevX, e.pos.z - prevZ);
+    const speedRatio = clamp((moved / Math.max(0.001, dt)) / Math.max(1, e.speed), 0, 2.2);
+    e.animate(dt, {
+      moving: moved > 0.002,
+      speedRatio,
+      leaping: Boolean(e.leaping),
+      dashing: Boolean(e.dashing),
+      enraged: Boolean(e.enraged),
+      slowed: e.slowTime > 0,
+      burning: e.burnTime > 0,
+      phase: e.phase || 1,
+      hitFlash: e.hitFlash,
+      time: state.time,
+    });
   }
 }
 
@@ -869,6 +1192,7 @@ function updateBoss(e, dt, d, dx, dz, slow = 1) {
     const rate = 1 + 0.15 * (e.phase - 1);
     if (d < 8.5) {
       e.attackTimer = e.attackCooldown / rate;
+      e.triggerAttackAnim();
       const tx = e.pos.x;
       const tz = e.pos.z;
       telegraphCircle(tx, tz, 5.5, 0.9, () => {
@@ -882,19 +1206,21 @@ function updateBoss(e, dt, d, dx, dz, slow = 1) {
       });
     } else {
       e.attackTimer = (e.attackCooldown * 0.9) / rate;
+      e.triggerAttackAnim();
       fireEnemySpread(e, 3 + (e.phase - 1) * 2, 0.22);
     }
   }
 
   if (e.phase >= 2 && e.burstTimer <= 0) {
     e.burstTimer = 7.0;
+    e.triggerAttackAnim();
     fireEnemyRadial(e, 10 + (e.phase - 2) * 4);
-    showToast('重装机甲释放环形弹幕！', 1200);
+    showToast(`${e.name} 释放环形弹幕！`, 1200);
   }
 }
 
 function onBossPhase(e) {
-  showToast(`重装机甲进入第 ${e.phase} 阶段！`, 1600);
+  showToast(`${e.name} 进入第 ${e.phase} 阶段！`, 1600);
   state.shake = Math.max(state.shake, 0.5);
   audio.play('boss_phase');
   spawnRing(e.pos, 0xff7a2f, 6, 0.6);
@@ -903,14 +1229,17 @@ function onBossPhase(e) {
 }
 
 function spawnEnemyProjectileDir(e, dirx, dirz, factor) {
-  const mesh = createProjectileMesh(scene, 0xff5c6c, e.isBoss ? 0.5 : 0.4, false);
-  mesh.position.set(e.pos.x + dirx * 1.4, e.isBoss ? 2.6 : 1.6, e.pos.z + dirz * 1.4);
+  const mesh = createProjectileMesh(scene, 0xff465c, e.isBoss ? 0.5 : 0.4, false, null);
+  const start = e.getMuzzleWorldPos ? e.getMuzzleWorldPos(tmpVec2) : tmpVec2.set(e.pos.x + dirx * 1.4, e.isBoss ? 2.6 : 1.6, e.pos.z + dirz * 1.4);
+  mesh.position.set(start.x, e.isBoss ? 2.3 : 1.5, start.z);
+  const vel = new THREE.Vector3(dirx, 0, dirz).multiplyScalar(e.isBoss ? 16 : 15);
+  mesh.lookAt(tmpVec3.copy(mesh.position).add(vel));
   projectiles.push({
     mesh,
     owner: 'enemy',
     atk: e.atk * factor,
     radius: 0.45,
-    vel: new THREE.Vector3(dirx, 0, dirz).multiplyScalar(e.isBoss ? 16 : 15),
+    vel,
     life: 4.0,
     ultimate: false,
     knockback: 0,
@@ -952,13 +1281,14 @@ function updateProjectiles(dt) {
         if (!e.alive) continue;
         if (pr.hitSet && pr.hitSet.has(e)) continue;
         const d = dist2D(pos, e.pos);
-        if (d < bestDist && d < 30) {
+        if (d < bestDist && d < 32) {
           best = e;
           bestDist = d;
         }
       }
       if (best) {
-        const desired = tmpVec.set(best.pos.x - pos.x, 0, best.pos.z - pos.z);
+        const targetY = (best.height * (best.baseScale || 1)) * 0.55;
+        const desired = tmpVec.set(best.pos.x - pos.x, targetY - pos.y, best.pos.z - pos.z);
         if (desired.lengthSq() > 0.001) {
           desired.normalize().multiplyScalar(pr.speed || 30);
           const turn = Math.min(1, (pr.homing || 4) * dt);
@@ -969,19 +1299,32 @@ function updateProjectiles(dt) {
     }
 
     pos.addScaledVector(pr.vel, dt);
+    if (pr.vel.lengthSq() > 0.001) {
+      pr.mesh.lookAt(tmpVec2.copy(pos).add(pr.vel));
+    }
 
     let dead = false;
+    let hitWallOrGround = false;
 
     if (pr.life <= 0) dead = true;
-    if (Math.abs(pos.x) > 64 || Math.abs(pos.z) > 64) dead = true;
-    if (pointInColliders(pos.x, pos.z, world.colliders, pr.radius)) dead = true;
+    if (Math.abs(pos.x) > 64 || Math.abs(pos.z) > 64 || pos.y > 42) dead = true;
+    if (!dead && pos.y <= 0.08) {
+      dead = true;
+      hitWallOrGround = true;
+    }
+    if (!dead && pos.y < 3.6 && pointInColliders(pos.x, pos.z, world.colliders, pr.radius)) {
+      dead = true;
+      hitWallOrGround = true;
+    }
 
     if (!dead && pr.owner === 'player') {
       for (const e of enemies) {
         if (!e.alive) continue;
         if (pr.hitSet && pr.hitSet.has(e)) continue;
-        const rr = e.radius + pr.radius + 0.35;
+        const rr = e.radius + pr.radius + 0.42;
         if (dist2D(pos, e.pos) > rr) continue;
+        const maxY = e.height * (e.baseScale || 1) + 0.85;
+        if (pos.y < -0.35 || pos.y > maxY) continue;
 
         if (pr.ultimate) {
           explodeUltimate(pr, pos);
@@ -1002,7 +1345,8 @@ function updateProjectiles(dt) {
           resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
         }
         if (pr.hitSet) pr.hitSet.add(e);
-        spawnHitParticles(new THREE.Vector3(pos.x, pos.y, pos.z), 0x9fe8ff, 5);
+        const sparkColor = pr.weaponId === 'frost' ? 0x9ef4ff : pr.weaponId === 'shotgun' ? 0xffb86b : 0x7fe8ff;
+        spawnHitParticles(new THREE.Vector3(pos.x, pos.y, pos.z), sparkColor, 6);
 
         if (pr.pierceLeft > 0) {
           pr.pierceLeft -= 1;
@@ -1020,6 +1364,9 @@ function updateProjectiles(dt) {
 
     if (dead) {
       if (pr.ultimate && !pr.exploded) explodeUltimate(pr, pos);
+      else if (hitWallOrGround && pr.owner === 'player') {
+        spawnHitParticles(new THREE.Vector3(pos.x, Math.max(0.15, pos.y), pos.z), 0xd8f0ff, 3);
+      }
       removeProjectileAt(i);
     }
   }
@@ -1033,8 +1380,8 @@ function explodeUltimate(pr, pos) {
   const center = { x: pos.x, z: pos.z };
   const dps = Math.max(4, Math.round(player.atk * COMBAT.ultBurnDpsRatio));
 
-  spawnRing(center, 0xff8a3d, radius, 0.5);
-  spawnHitParticles(new THREE.Vector3(pos.x, 1.5, pos.z), 0xffb067, 22);
+  spawnRing(center, 0xff8a3d, radius, 0.52);
+  spawnHitParticles(new THREE.Vector3(pos.x, 1.5, pos.z), 0xffb067, 24);
   state.shake = Math.max(state.shake, 0.35);
 
   for (const e of [...enemies]) {
@@ -1064,14 +1411,15 @@ function clearEnemyProjectiles() {
   }
 }
 
-/**
- * 让敌方子弹立刻失效但不修改数组。
- * 用于 Boss 死亡 / 玩家阵亡时（可能正处在子弹遍历过程中，不能 splice）。
- */
 function neutralizeEnemyProjectiles() {
   for (const pr of projectiles) {
     if (pr.owner === 'enemy') pr.life = 0;
   }
+}
+
+function triggerHitMarker(isKill = false) {
+  tps.hitMarkerTimer = isKill ? 0.22 : 0.13;
+  tps.hitMarkerKill = Boolean(isKill);
 }
 
 function damageEnemy(e, amount, source = '') {
@@ -1080,9 +1428,12 @@ function damageEnemy(e, amount, source = '') {
   e.hitFlash = 1;
   if (!e.isBoss) e.bar.set(e.hp / e.maxHp);
 
-  if (source !== '灼烧' && source !== '测试') audio.play('hit');
+  if (source !== '灼烧' && source !== '测试') {
+    audio.play('hit');
+    triggerHitMarker(e.hp <= 0);
+  }
 
-  const color = source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : source === '拳击' ? '#ffc46b' : '#e8f7ff';
+  const color = source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : source === '拳击' ? '#ffc46b' : '#ffffff';
   spawnFloatText(
     `${amount}`,
     new THREE.Vector3(e.pos.x, e.isBoss ? 7.2 : 2.9, e.pos.z),
@@ -1139,12 +1490,20 @@ function killEnemy(e) {
   const rank = e.rank || (e.isBoss ? 4 : e.elite ? 3 : e.bounty ? 2 : 1);
   const feedback = KILL_FEEDBACK[rank] || KILL_FEEDBACK[1];
   const isBoss = e.isBoss;
-  spawnRing(e.pos, isBoss ? 0xff7a2f : rank >= 3 ? 0xffb067 : 0xff5c6c, isBoss ? 8 : 2.2, isBoss ? 0.9 : 0.45);
+  spawnRing(e.pos, isBoss ? 0xff7a2f : rank >= 3 ? 0xffb067 : 0xff5c6c, isBoss ? 8 : 2.3, isBoss ? 0.9 : 0.45);
   spawnHitParticles(
     new THREE.Vector3(e.pos.x, isBoss ? 2.5 : 1.3, e.pos.z),
     isBoss ? 0xffb067 : 0xff6b7a,
-    isBoss ? 26 : 8,
+    isBoss ? 26 : 10,
   );
+  // Low-Poly 碎裂解体方块特效
+  spawnShatter(
+    new THREE.Vector3(e.pos.x, 0.2, e.pos.z),
+    e.shatterColor || (isBoss ? 0xff3b5c : 0xff8a3d),
+    isBoss ? 2.1 : e.elite ? 1.35 : 1.0,
+    isBoss ? 22 : 10,
+  );
+
   state.shake = Math.max(state.shake, feedback.shake);
   showKillPopup(rank);
   audio.playKill(rank);
@@ -1178,7 +1537,7 @@ function killEnemy(e) {
   }
 }
 
-function damagePlayer(amount, source) {
+function damagePlayer(amount) {
   const p = player;
   if (!p.alive || p.invuln > 0) return;
   const actual = Math.min(p.hp, amount);
@@ -1191,10 +1550,10 @@ function damagePlayer(amount, source) {
   spawnFloatText(
     `-${amount}`,
     new THREE.Vector3(p.pos.x, 3.2, p.pos.z),
-    '#ff6b7a',
+    '#ff5c6c',
   );
 
-  if (p.hp <= 0) onPlayerDeath(source);
+  if (p.hp <= 0) onPlayerDeath();
 }
 
 function gainXp(amount) {
@@ -1401,6 +1760,23 @@ function openCrate(crate) {
 // ============================================================
 // 死亡、召回与结算
 // ============================================================
+function exitPointerLockSafe() {
+  if (document.pointerLockElement && document.exitPointerLock) {
+    try { document.exitPointerLock(); } catch { /* ignore */ }
+  }
+}
+
+function requestPointerLockSafe() {
+  if (state.phase !== 'playing' || state.paused || state.cameraMode !== 'shoulder') return;
+  if (document.pointerLockElement === renderer.domElement) return;
+  try {
+    const res = renderer.domElement.requestPointerLock?.();
+    if (res && typeof res.catch === 'function') res.catch(() => {});
+  } catch {
+    // 忽略无头浏览器或被用户策略拒绝的情况
+  }
+}
+
 function onPlayerDeath() {
   const p = player;
   if (!p.alive) return;
@@ -1409,6 +1785,7 @@ function onPlayerDeath() {
   state.deaths += 1;
   state.combo = 0;
   state.comboTimer = 0;
+  tps.ads = false;
   cancelCharge();
   cancelReload();
 
@@ -1418,6 +1795,7 @@ function onPlayerDeath() {
   neutralizeEnemyProjectiles();
   if (boss) boss.active = false;
   mouse.down = false;
+  mouse.rightDown = false;
   audio.play('death');
 
   if (p.beacon > 0) {
@@ -1446,6 +1824,9 @@ function respawnPlayer() {
   p.fireCooldown = 0;
   p.ultimateCooldown = 0;
   p.punchCooldown = 0;
+  tps.yaw = Math.PI;
+  tps.pitch = -0.06;
+  tps.ads = false;
   cancelCharge();
   cancelReload();
   dom.death.classList.add('hidden');
@@ -1516,8 +1897,11 @@ function applyVictoryMeta(rating) {
 function showVictory() {
   if (state.phase !== 'playing') return;
   state.phase = 'victory';
+  exitPointerLockSafe();
   keys.clear();
   mouse.down = false;
+  mouse.rightDown = false;
+  tps.ads = false;
   cancelCharge();
   dom.toast.classList.remove('show');
   const rating = computeRating();
@@ -1532,8 +1916,11 @@ function showVictory() {
 
 function showDefeat() {
   state.phase = 'defeat';
+  exitPointerLockSafe();
   keys.clear();
   mouse.down = false;
+  mouse.rightDown = false;
+  tps.ads = false;
   cancelCharge();
   dom.toast.classList.remove('show');
   const rating = computeRating();
@@ -1575,7 +1962,6 @@ function startGame() {
   player.reset();
   resetSpawners();
 
-  // 领取上一局评价 S/A 的初始补给（轻量本地存档）
   const meta = loadMeta();
   const bonusCrystals = Math.max(0, meta.nextCrystals || 0);
   const bonusCores = Math.max(0, meta.nextCores || 0);
@@ -1606,8 +1992,17 @@ function startGame() {
   state.nearBase = false;
   state.shopTab = 'gear';
 
+  tps.yaw = Math.PI;
+  tps.pitch = -0.06;
+  tps.ads = false;
+  tps.adsBlend = 0;
+  tps.recoilPitch = 0;
+  tps.recoilSpread = 0;
+  tps.hitMarkerTimer = 0;
+
   keys.clear();
   mouse.down = false;
+  mouse.rightDown = false;
   mouse.ndc.set(0, 0.35);
   player.invuln = 1.2;
 
@@ -1624,10 +2019,14 @@ function startGame() {
   snapCamera();
   syncHud();
 
+  if (state.cameraMode === 'shoulder') {
+    requestPointerLockSafe();
+  }
+
   const supplyText = (bonusCrystals > 0 || bonusCores > 0)
     ? `（已领取上局补给：${bonusCrystals > 0 ? `${bonusCrystals} 晶体` : ''}${bonusCrystals > 0 && bonusCores > 0 ? ' + ' : ''}${bonusCores > 0 ? `${bonusCores} 武器核心` : ''}）`
     : '';
-  showToast(`任务开始：搜集晶体与蓝图，前往北侧 Boss 区。${supplyText}`, 3000);
+  showToast(`任务开始：搜集晶体与蓝图，按住右键开镜瞄准。${supplyText}`, 3000);
   audio.play('ui');
 }
 
@@ -1665,7 +2064,7 @@ function clearDynamics() {
 }
 
 // ============================================================
-// 特效
+// 特效（光环 / 粒子 / 预警圈 / 磁轨光束 / Low-Poly 碎裂）
 // ============================================================
 function spawnRing(pos, color, radius, duration) {
   const mat = new THREE.MeshBasicMaterial({
@@ -1673,7 +2072,7 @@ function spawnRing(pos, color, radius, duration) {
   });
   const mesh = new THREE.Mesh(new THREE.RingGeometry(0.86, 1, 48), mat);
   mesh.rotation.x = -Math.PI / 2;
-  mesh.position.set(pos.x, 0.12, pos.z);
+  mesh.position.set(pos.x, 0.14, pos.z);
   mesh.scale.setScalar(Math.max(0.2, radius * 0.2));
   scene.add(mesh);
   effects.push({
@@ -1688,14 +2087,33 @@ function spawnRing(pos, color, radius, duration) {
   });
 }
 
+function spawnBeam(start, end, color, radius = 0.14, duration = 0.24) {
+  const delta = tmpVec.copy(end).sub(start);
+  const len = Math.max(0.2, delta.length());
+  const mat = new THREE.MeshBasicMaterial({
+    color, transparent: true, opacity: 0.92, depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.65, len, 8), mat);
+  mesh.position.copy(start).addScaledVector(delta, 0.5);
+  mesh.quaternion.setFromUnitVectors(yAxis, delta.clone().normalize());
+  scene.add(mesh);
+  effects.push({
+    type: 'beam',
+    mesh,
+    mat,
+    t: 0,
+    duration,
+  });
+}
+
 function spawnHitParticles(pos, color, count = 8) {
   const items = [];
   for (let i = 0; i < count; i += 1) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.07 + Math.random() * 0.06, 5, 4), mat);
+    const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.08 + Math.random() * 0.06, 0), mat);
     mesh.position.copy(pos);
     const angle = Math.random() * Math.PI * 2;
-    const speed = 2 + Math.random() * 4;
+    const speed = 2.2 + Math.random() * 4.5;
     scene.add(mesh);
     items.push({
       mesh,
@@ -1703,24 +2121,30 @@ function spawnHitParticles(pos, color, count = 8) {
       vel: new THREE.Vector3(Math.cos(angle) * speed, 2 + Math.random() * 4, Math.sin(angle) * speed),
     });
   }
-  effects.push({ type: 'particles', items, t: 0, duration: 0.5 });
+  effects.push({ type: 'particles', items, t: 0, duration: 0.48 });
+}
+
+function spawnShatter(pos, color, scale = 1, count = 10) {
+  if (LOW_FX) return;
+  const pieces = createShatterPieces(scene, pos, color, scale, count);
+  effects.push({ type: 'shatter', pieces, t: 0, duration: 0.95 });
 }
 
 function telegraphCircle(x, z, radius, duration, onComplete) {
   const ringMat = new THREE.MeshBasicMaterial({
-    color: 0xff3b4e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xff3b4e, transparent: true, opacity: 0.92, side: THREE.DoubleSide, depthWrite: false,
   });
   const ring = new THREE.Mesh(new THREE.RingGeometry(radius * 0.93, radius, 64), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.set(x, 0.14, z);
+  ring.position.set(x, 0.16, z);
   scene.add(ring);
 
   const discMat = new THREE.MeshBasicMaterial({
-    color: 0xff3b4e, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false,
+    color: 0xff3b4e, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false,
   });
   const disc = new THREE.Mesh(new THREE.CircleGeometry(radius, 64), discMat);
   disc.rotation.x = -Math.PI / 2;
-  disc.position.set(x, 0.13, z);
+  disc.position.set(x, 0.15, z);
   scene.add(disc);
 
   effects.push({ type: 'telegraph', ring, disc, mat: ringMat, discMat, t: 0, duration, onComplete });
@@ -1740,11 +2164,20 @@ function updateEffects(dt) {
         removeEffect(fx);
         effects.splice(i, 1);
       }
+    } else if (fx.type === 'beam') {
+      const p = clamp(fx.t / fx.duration, 0, 1);
+      fx.mat.opacity = 0.92 * (1 - p);
+      const s = 1 - p * 0.72;
+      fx.mesh.scale.set(s, 1, s);
+      if (p >= 1) {
+        removeEffect(fx);
+        effects.splice(i, 1);
+      }
     } else if (fx.type === 'telegraph') {
       const p = clamp(fx.t / fx.duration, 0, 1);
-      fx.discMat.opacity = 0.12 + 0.22 * p;
+      fx.discMat.opacity = 0.15 + 0.24 * p;
       const pulse = 0.55 + 0.45 * Math.sin(fx.t * 26);
-      fx.mat.opacity = 0.45 + 0.45 * pulse;
+      fx.mat.opacity = 0.48 + 0.45 * pulse;
       if (p >= 1) {
         const cb = fx.onComplete;
         removeEffect(fx);
@@ -1763,12 +2196,36 @@ function updateEffects(dt) {
         removeEffect(fx);
         effects.splice(i, 1);
       }
+    } else if (fx.type === 'shatter') {
+      const p = clamp(fx.t / fx.duration, 0, 1);
+      for (const piece of fx.pieces) {
+        piece.vel.y -= 18 * dt;
+        piece.mesh.position.addScaledVector(piece.vel, dt);
+        if (piece.mesh.position.y < 0.14) {
+          piece.mesh.position.y = 0.14;
+          piece.vel.y = Math.abs(piece.vel.y) * 0.35;
+          piece.vel.x *= 0.72;
+          piece.vel.z *= 0.72;
+        }
+        piece.mesh.rotation.x += piece.rotVel.x * dt;
+        piece.mesh.rotation.y += piece.rotVel.y * dt;
+        piece.mesh.rotation.z += piece.rotVel.z * dt;
+        if (p > 0.55) {
+          const fade = 1 - (p - 0.55) / 0.45;
+          piece.mat.opacity = clamp(fade, 0, 1);
+          piece.mesh.scale.setScalar(Math.max(0.05, fade));
+        }
+      }
+      if (p >= 1) {
+        removeEffect(fx);
+        effects.splice(i, 1);
+      }
     }
   }
 }
 
 function removeEffect(fx) {
-  if (fx.type === 'ring') {
+  if (fx.type === 'ring' || fx.type === 'beam') {
     scene.remove(fx.mesh);
     disposeObject(fx.mesh);
   } else if (fx.type === 'telegraph') {
@@ -1781,55 +2238,143 @@ function removeEffect(fx) {
       scene.remove(it.mesh);
       disposeObject(it.mesh);
     }
+  } else if (fx.type === 'shatter') {
+    for (const piece of fx.pieces) {
+      scene.remove(piece.mesh);
+      disposeObject(piece.mesh);
+    }
   }
 }
 
 // ============================================================
-// 相机、HUD 与地图
+// 相机（真·越肩 TPS + 防穿墙 + 右键 ADS + 跟随俯视）
 // ============================================================
+function computeTpsCameraVectors(outPos, outLook) {
+  const ads = tps.adsBlend;
+  const effPitch = clamp(tps.pitch + tps.recoilPitch, -0.62, 0.56);
+  const cosP = Math.cos(effPitch);
+  const sinP = Math.sin(effPitch);
+  const sinY = Math.sin(tps.yaw);
+  const cosY = Math.cos(tps.yaw);
+
+  // 相机前向 & 水平右向
+  const fwdX = sinY * cosP;
+  const fwdY = sinP;
+  const fwdZ = cosY * cosP;
+  const rightX = -cosY;
+  const rightZ = sinY;
+
+  const pivotY = 1.92 - ads * 0.16;
+  const pivot = tmpVec.set(player.pos.x, pivotY, player.pos.z);
+
+  const dist = 5.45 - ads * 2.4;
+  const side = (1.06 - ads * 0.18) * tps.shoulderLerp;
+  const height = 0.48 - ads * 0.28;
+
+  outPos.set(
+    pivot.x - fwdX * dist + rightX * side,
+    Math.max(0.55, pivot.y - fwdY * dist + height),
+    pivot.z - fwdZ * dist + rightZ * side,
+  );
+
+  // 防穿墙碰撞检测：从肩部枢轴向理想镜头发射射线
+  if (world.cameraColliders && world.cameraColliders.length > 0) {
+    const toCam = tmpVec2.copy(outPos).sub(pivot);
+    const fullDist = toCam.length();
+    if (fullDist > 0.2) {
+      camRaycaster.set(pivot, toCam.divideScalar(fullDist));
+      camRaycaster.far = fullDist;
+      const hits = camRaycaster.intersectObjects(world.cameraColliders, false);
+      if (hits.length > 0 && hits[0].distance < fullDist) {
+        const safeDist = Math.max(0.95, hits[0].distance - 0.35);
+        outPos.copy(pivot).addScaledVector(camRaycaster.ray.direction, safeDist);
+        if (outPos.y < 0.55) outPos.y = 0.55;
+      }
+    }
+  }
+
+  outLook.set(
+    pivot.x + rightX * (side * 0.68) + fwdX * 48,
+    pivot.y + fwdY * 48,
+    pivot.z + rightZ * (side * 0.68) + fwdZ * 48,
+  );
+}
+
 function updateCamera(dt) {
   if (state.phase === 'menu') {
     const t = performance.now() / 1000;
-    camera.position.set(Math.sin(t * 0.07) * 36, 40, 54 + Math.cos(t * 0.07) * 8);
-    camera.lookAt(0, 2.2, -8);
+    camera.position.set(Math.sin(t * 0.08) * 38, 28 + Math.sin(t * 0.12) * 3, 52 + Math.cos(t * 0.08) * 10);
+    camera.lookAt(0, 3.2, -4);
+    if (Math.abs(camera.fov - 52) > 0.05) {
+      camera.fov = 52;
+      camera.updateProjectionMatrix();
+    }
     return;
   }
 
-  const mode = CAMERA_MODES[state.cameraMode] || CAMERA_MODES.follow;
-  const desired = tmpVec.copy(player.pos).add(mode.offset).clone();
-  camera.position.lerp(desired, 1 - Math.exp(-dt * 5.5));
+  if (state.cameraMode === 'shoulder') {
+    const adsTarget = isAdsActive() ? 1 : 0;
+    tps.adsBlend += (adsTarget - tps.adsBlend) * (1 - Math.exp(-dt * 14));
+    tps.shoulderLerp += (tps.shoulderSide - tps.shoulderLerp) * (1 - Math.exp(-dt * 11));
 
-  camTarget.lerp(
-    new THREE.Vector3().copy(player.pos).add(mode.look),
-    1 - Math.exp(-dt * 7),
-  );
+    const desiredPos = new THREE.Vector3();
+    const desiredLook = new THREE.Vector3();
+    computeTpsCameraVectors(desiredPos, desiredLook);
 
-  if (Math.abs(camera.fov - mode.fov) > 0.01) {
-    camera.fov += (mode.fov - camera.fov) * (1 - Math.exp(-dt * 6));
-    camera.updateProjectionMatrix();
+    const smoothPos = 1 - Math.exp(-dt * 20);
+    camera.position.lerp(desiredPos, smoothPos);
+    camTarget.lerp(desiredLook, 1 - Math.exp(-dt * 24));
+
+    const dashBoost = player.dashTime > 0 ? 4.5 : 0;
+    const targetFov = 60 - tps.adsBlend * 20 + dashBoost;
+    if (Math.abs(camera.fov - targetFov) > 0.01) {
+      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 12));
+      camera.updateProjectionMatrix();
+    }
+  } else {
+    // 跟随俯视模式：加入柔和的鼠标前瞻偏移
+    const lookAheadX = clamp((aimPoint.x - player.pos.x) * 0.16, -3.2, 3.2);
+    const lookAheadZ = clamp((aimPoint.z - player.pos.z) * 0.16, -3.2, 3.2);
+    const desired = tmpVec.copy(player.pos).add(FOLLOW_CAMERA.offset).clone();
+    desired.x += lookAheadX;
+    desired.z += lookAheadZ;
+    camera.position.lerp(desired, 1 - Math.exp(-dt * 6));
+
+    camTarget.lerp(
+      new THREE.Vector3(player.pos.x + lookAheadX * 0.5, FOLLOW_CAMERA.look.y, player.pos.z + FOLLOW_CAMERA.look.z + lookAheadZ * 0.5),
+      1 - Math.exp(-dt * 7.5),
+    );
+
+    if (Math.abs(camera.fov - FOLLOW_CAMERA.fov) > 0.01) {
+      camera.fov += (FOLLOW_CAMERA.fov - camera.fov) * (1 - Math.exp(-dt * 6));
+      camera.updateProjectionMatrix();
+    }
   }
 
   if (state.shake > 0) {
-    camera.position.x += (Math.random() - 0.5) * state.shake * 2.2;
-    camera.position.y += (Math.random() - 0.5) * state.shake * 1.6;
-    camera.position.z += (Math.random() - 0.5) * state.shake * 2.2;
+    const k = state.cameraMode === 'shoulder' ? 0.65 : 1.8;
+    camera.position.x += (Math.random() - 0.5) * state.shake * k;
+    camera.position.y += (Math.random() - 0.5) * state.shake * k * 0.7;
+    camera.position.z += (Math.random() - 0.5) * state.shake * k;
   }
   camera.lookAt(camTarget);
 }
 
 function snapCamera() {
-  const mode = CAMERA_MODES[state.cameraMode] || CAMERA_MODES.follow;
-  camera.position.copy(player.pos).add(mode.offset);
-  camTarget.copy(player.pos).add(mode.look);
-  camera.fov = mode.fov;
+  if (state.cameraMode === 'shoulder') {
+    tps.shoulderLerp = tps.shoulderSide;
+    tps.adsBlend = 0;
+    computeTpsCameraVectors(camera.position, camTarget);
+    camera.fov = 60;
+  } else {
+    camera.position.copy(player.pos).add(FOLLOW_CAMERA.offset);
+    camTarget.copy(player.pos).add(FOLLOW_CAMERA.look);
+    camera.fov = FOLLOW_CAMERA.fov;
+  }
   camera.updateProjectionMatrix();
   camera.lookAt(camTarget);
 }
 
-/**
- * 越肩视角会把敌人拉得很近，若名字/血条保持固定世界尺寸会大得遮挡画面。
- * 这里按“屏幕像素上限”反推缩放，远距离不变、近距离缩小；越肩视角下 HUD 仍可读。
- */
 function updateEnemyLabelScales() {
   if (!enemies.length) return;
   const viewportH = renderer.domElement.clientHeight || window.innerHeight || 900;
@@ -1840,13 +2385,13 @@ function updateEnemyLabelScales() {
     const groupScale = e.group.scale.y || 1;
     const dist = Math.max(1.5, camera.position.distanceTo(tmpVec.set(e.pos.x, e.height + 1.2, e.pos.z)));
 
-    const namePx = e.isBoss ? 60 : e.elite ? 42 : e.bounty ? 38 : 32;
+    const namePx = e.isBoss ? 54 : e.elite ? 38 : e.bounty ? 34 : 28;
     const nameWorld = (namePx * fovFactor * dist) / viewportH;
     const nameK = Math.min(1, nameWorld / Math.max(0.001, e.nameTagBaseHeight * groupScale));
     e.nameTag.scale.set(e.nameTagBaseWidth * nameK, e.nameTagBaseHeight * nameK, 1);
 
     if (e.bar.sprite.visible) {
-      const barPx = e.isBoss ? 130 : e.elite ? 85 : 68;
+      const barPx = e.isBoss ? 120 : e.elite ? 80 : 64;
       const barWorld = (barPx * fovFactor * dist) / viewportH;
       const barK = Math.min(1, barWorld / Math.max(0.001, e.barBaseWidth * groupScale));
       e.bar.sprite.scale.set(e.barBaseWidth * barK, e.barBaseHeight * barK, 1);
@@ -1856,11 +2401,27 @@ function updateEnemyLabelScales() {
 
 function toggleCamera() {
   if (state.phase !== 'playing' || state.paused) return;
-  state.cameraMode = state.cameraMode === 'follow' ? 'shoulder' : 'follow';
+  state.cameraMode = state.cameraMode === 'shoulder' ? 'follow' : 'shoulder';
+  tps.ads = false;
+  if (state.cameraMode === 'follow') {
+    exitPointerLockSafe();
+  } else {
+    requestPointerLockSafe();
+  }
   audio.play('camera');
   syncHud();
 }
 
+function swapShoulder() {
+  if (state.phase !== 'playing' || state.paused || state.cameraMode !== 'shoulder') return;
+  tps.shoulderSide *= -1;
+  audio.play('shoulder_swap');
+  syncHud();
+}
+
+// ============================================================
+// HUD 与动态战术准星同步
+// ============================================================
 function syncHud() {
   const p = player;
   if (!p) return;
@@ -1883,7 +2444,11 @@ function syncHud() {
   dom.equipLeg.classList.toggle('owned', p.equipment.leg);
 
   dom.hudStats.classList.toggle('low-hp', p.hp / p.maxHp < 0.3);
-  dom.cameraModeLabel.textContent = state.cameraMode === 'follow' ? '跟随' : '越肩';
+  if (state.cameraMode === 'shoulder') {
+    dom.cameraModeLabel.textContent = tps.shoulderSide > 0 ? '越肩 TPS（右）' : '越肩 TPS（左）';
+  } else {
+    dom.cameraModeLabel.textContent = '跟随俯视';
+  }
   dom.soundBtn.textContent = audio.muted ? '音效：关' : '音效：开';
 
   // 武器栏
@@ -1898,19 +2463,19 @@ function syncHud() {
   dom.weaponMelee.classList.toggle('active', p.weapons.activeSlot === 'melee');
   dom.weaponMeleeLabel.textContent = p.weapons.activeSlot === 'melee' ? '左键拳击' : '收起';
 
+  const activeId = getActiveGunId();
+  const activeWeapon = activeId ? WEAPONS[activeId] : null;
   let status = '';
   if (p.reloadTimer > 0) {
     status = `换弹中 ${p.reloadTimer.toFixed(1)}s`;
   } else if (p.weapons.activeSlot === 'melee') {
     status = '左键拳击 · 三连击';
-  } else {
-    const activeId = getActiveGunId();
-    const activeWeapon = WEAPONS[activeId];
-    if (activeWeapon?.fireMode === 'charge') {
-      status = p.charging
-        ? `蓄力 ${Math.round((p.chargeTime / activeWeapon.chargeTime) * 100)}%`
-        : '按住左键蓄力 · 松开射击';
-    }
+  } else if (activeWeapon?.fireMode === 'charge') {
+    status = p.charging
+      ? `蓄力 ${Math.round((p.chargeTime / activeWeapon.chargeTime) * 100)}%`
+      : '按住左键蓄力 · 松开射击';
+  } else if (isAdsActive()) {
+    status = '开镜瞄准中 · 精度提升';
   }
   dom.weaponStatus.textContent = status;
 
@@ -1942,7 +2507,50 @@ function syncHud() {
     dom.deathCount.textContent = Math.max(0, state.respawnTimer).toFixed(1);
   }
 
-  document.body.classList.toggle('playing', state.phase === 'playing' && !state.paused);
+  const isPlaying = state.phase === 'playing' && !state.paused;
+  const isTps = state.cameraMode === 'shoulder';
+  const adsNow = isAdsActive();
+
+  document.body.classList.toggle('playing', isPlaying);
+  document.body.classList.toggle('pointer-locked', isPlaying && tps.pointerLocked);
+  document.body.classList.toggle('ads', adsNow);
+
+  if (dom.lockHint) {
+    const showLockHint = isPlaying && isTps && !tps.pointerLocked;
+    dom.lockHint.classList.toggle('hidden', !showLockHint);
+  }
+
+  // 动态战术准星更新
+  const ch = dom.crosshair;
+  if (ch) {
+    ch.classList.toggle('tps', isTps);
+    ch.classList.toggle('ads', adsNow);
+    ch.classList.toggle('target-enemy', tps.aimingEnemy);
+
+    const isReloading = p.reloadTimer > 0;
+    const isCharging = p.charging && Boolean(activeWeapon?.fireMode === 'charge');
+    ch.classList.toggle('reloading', isReloading);
+    ch.classList.toggle('charging', isCharging);
+
+    if (dom.chRingFill) {
+      let progress = 0;
+      if (isReloading && p.reloadWeapon) {
+        progress = clamp(1 - p.reloadTimer / weaponReloadTime(p.reloadWeapon), 0, 1);
+      } else if (isCharging) {
+        progress = clamp(p.chargeTime / activeWeapon.chargeTime, 0, 1);
+      }
+      dom.chRingFill.style.strokeDashoffset = `${(CH_RING_CIRCUMFERENCE * (1 - progress)).toFixed(1)}`;
+    }
+
+    const baseSpread = adsNow ? 4 : (activeId === 'shotgun' ? 14 : 8);
+    const moveSpread = tps.isMoving ? (adsNow ? 1.8 : 4.5) : 0;
+    const totalSpread = clamp(baseSpread + moveSpread + tps.recoilSpread, 3.5, 28);
+    ch.style.setProperty('--spread', `${totalSpread.toFixed(1)}px`);
+
+    const showHit = tps.hitMarkerTimer > 0;
+    ch.classList.toggle('hit', showHit && !tps.hitMarkerKill);
+    ch.classList.toggle('hit-kill', showHit && tps.hitMarkerKill);
+  }
 }
 
 function formatAmmo(id) {
@@ -1971,8 +2579,11 @@ function updateMapViews() {
 function openShop() {
   if (state.phase !== 'playing' || state.shopOpen || state.mapOpen) return;
   state.shopOpen = true;
+  exitPointerLockSafe();
   keys.clear();
   mouse.down = false;
+  mouse.rightDown = false;
+  tps.ads = false;
   cancelCharge();
   renderShop();
   dom.shop.classList.remove('hidden');
@@ -1982,13 +2593,17 @@ function closeShop() {
   state.shopOpen = false;
   keys.clear();
   dom.shop.classList.add('hidden');
+  if (state.cameraMode === 'shoulder') requestPointerLockSafe();
 }
 
 function openMap() {
   if (state.phase !== 'playing' || state.shopOpen || state.mapOpen) return;
   state.mapOpen = true;
+  exitPointerLockSafe();
   keys.clear();
   mouse.down = false;
+  mouse.rightDown = false;
+  tps.ads = false;
   cancelCharge();
   renderBountyList();
   dom.mapOverlay.classList.remove('hidden');
@@ -1997,6 +2612,7 @@ function openMap() {
 function closeMap() {
   state.mapOpen = false;
   dom.mapOverlay.classList.add('hidden');
+  if (state.cameraMode === 'shoulder') requestPointerLockSafe();
 }
 
 function toggleMap() {
@@ -2180,14 +2796,13 @@ function showKillPopup(rank) {
   el.style.setProperty('--pop-color', tier.color);
   el.style.setProperty('--pop-glow', tier.glow);
   el.classList.remove('show');
-  // 强制重排以重新播放动画
   void el.offsetWidth;
   el.classList.add('show');
   clearTimeout(killPopTimer);
   killPopTimer = setTimeout(() => el.classList.remove('show'), tier.duration + 120);
 }
 
-function spawnFloatText(text, worldPos, color = '#e8f7ff', big = false) {
+function spawnFloatText(text, worldPos, color = '#ffffff', big = false) {
   const v = tmpVec.copy(worldPos).project(camera);
   if (v.z > 1 || v.z < -1) return;
 
@@ -2219,9 +2834,18 @@ function updateMetaDisplay() {
 }
 
 // ============================================================
-// 输入
+// 输入（经典 PC TPS：Pointer Lock + 按住右键开镜 + V 切肩 + C 切视角）
 // ============================================================
 function setupInput() {
+  document.addEventListener('pointerlockchange', () => {
+    tps.pointerLocked = document.pointerLockElement === renderer.domElement;
+    if (!tps.pointerLocked) {
+      tps.ads = false;
+      mouse.rightDown = false;
+    }
+    syncHud();
+  });
+
   window.addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
       e.preventDefault();
@@ -2240,6 +2864,7 @@ function setupInput() {
     else if (e.code === 'KeyQ') tryUltimate();
     else if (e.code === 'Space') tryDash();
     else if (e.code === 'KeyC') toggleCamera();
+    else if (e.code === 'KeyV') swapShoulder();
     else if (e.code === 'KeyR') startReload();
     else if (e.code === 'Digit1' || e.code === 'Numpad1') switchWeaponSlot('primary');
     else if (e.code === 'Digit2' || e.code === 'Numpad2') switchWeaponSlot('secondary');
@@ -2255,28 +2880,60 @@ function setupInput() {
   });
 
   window.addEventListener('mousemove', (e) => {
+    if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && tps.pointerLocked) {
+      const sens = tps.sensitivity * (isAdsActive() ? 0.62 : 1.0);
+      tps.yaw -= (e.movementX || 0) * sens;
+      tps.pitch = clamp(tps.pitch - (e.movementY || 0) * sens, -0.62, 0.52);
+      return;
+    }
+
     mouse.ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouse.ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    dom.crosshair.style.left = `${e.clientX}px`;
-    dom.crosshair.style.top = `${e.clientY}px`;
+    if (state.cameraMode !== 'shoulder') {
+      dom.crosshair.style.left = `${e.clientX}px`;
+      dom.crosshair.style.top = `${e.clientY}px`;
+    }
   });
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     audio.unlock();
-    if (e.button === 0) mouse.down = true;
+    if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && !tps.pointerLocked) {
+      requestPointerLockSafe();
+    }
+    if (e.button === 0) {
+      mouse.down = true;
+    } else if (e.button === 2) {
+      mouse.rightDown = true;
+      if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && player.weapons.activeSlot !== 'melee') {
+        if (!tps.ads) audio.play('ads_in');
+        tps.ads = true;
+      }
+    }
   });
+
   window.addEventListener('mouseup', (e) => {
-    if (e.button === 0) mouse.down = false;
+    if (e.button === 0) {
+      mouse.down = false;
+    } else if (e.button === 2) {
+      mouse.rightDown = false;
+      if (tps.ads) audio.play('ads_out');
+      tps.ads = false;
+    }
   });
+
   window.addEventListener('blur', () => {
     keys.clear();
     mouse.down = false;
+    mouse.rightDown = false;
+    tps.ads = false;
     cancelCharge();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       keys.clear();
       mouse.down = false;
+      mouse.rightDown = false;
+      tps.ads = false;
       cancelCharge();
     }
   });
@@ -2327,9 +2984,10 @@ function setupUI() {
   });
 }
 
-// 调试入口：供自动化测试 / 答辩现场检查状态使用，不参与正常游戏逻辑
+// 调试入口：供自动化测试 / 答辩现场检查状态使用
 window.__MATRIX_HUNT__ = {
   get state() { return state; },
+  get tps() { return tps; },
   get player() { return player; },
   get enemies() { return enemies; },
   get boss() { return boss; },
@@ -2341,6 +2999,8 @@ window.__MATRIX_HUNT__ = {
   debug: {
     damagePlayer: (n) => damagePlayer(n, '测试'),
     teleport: (x, z) => { player.pos.set(x, 0, z); },
+    setCameraAngles: (yaw, pitch = -0.06) => { tps.yaw = yaw; tps.pitch = pitch; },
+    setAds: (on) => { tps.ads = Boolean(on); },
     damageEnemy: (index, n) => {
       const e = enemies[index];
       if (e) damageEnemy(e, n, '测试');

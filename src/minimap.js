@@ -145,7 +145,7 @@ export function drawMap(canvas, data, big = false) {
     ctx.stroke();
   }
 
-  // 玩家（朝向三角）
+  // 玩家（视野扇形 + 朝向三角）
   if (data.player) {
     const p = data.player;
     const cx = tx(p.pos.x);
@@ -155,6 +155,21 @@ export function drawMap(canvas, data, big = false) {
     const fz = p.facing.z;
     const px = -fz;
     const pz = fx;
+
+    // 视野扇形（越肩 TPS 时更直观辨别当前镜头朝向）
+    const viewAngle = Math.atan2(fz, fx);
+    const coneR = r * 4.2;
+    const fovHalf = 0.52;
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.4, cx, cy, coneR);
+    grad.addColorStop(0, 'rgba(125, 255, 178, 0.34)');
+    grad.addColorStop(1, 'rgba(87, 199, 255, 0.0)');
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, coneR, viewAngle - fovHalf, viewAngle + fovHalf);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
     ctx.beginPath();
     ctx.moveTo(cx + fx * r * 1.35, cy + fz * r * 1.35);
     ctx.lineTo(cx - fx * r * 0.75 + px * r * 0.85, cy - fz * r * 0.75 + pz * r * 0.85);
