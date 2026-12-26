@@ -21,6 +21,7 @@ import {
 export function createWorld(scene, options = {}) {
   const lowFx = Boolean(options.lowFx);
   const colliders = [];
+  const bossPillarColliders = [];
   const cameraColliders = [];
   const shootableObstacles = [];
   const crates = [];
@@ -47,14 +48,14 @@ export function createWorld(scene, options = {}) {
   // 1. 明快白昼天空、太阳、大气雾与 Low-Poly 浮云
   // ============================================================
   scene.background = new THREE.Color(0x7cc4ec);
-  scene.fog = new THREE.FogExp2(0xb6def4, 0.0022);
+  scene.fog = new THREE.FogExp2(0xb6def4, 0.0018);
   createDaytimeSky();
   createLowPolyClouds();
 
   // ============================================================
   // 2. 程序化 PBR 科幻甲板地面 + 战术道路 + 区域地标
   // ============================================================
-  const groundTex = createGroundTextures(40);
+  const groundTex = createGroundTextures(55);
   const groundMat = new THREE.MeshStandardMaterial({
     map: groundTex.map,
     bumpMap: groundTex.bumpMap,
@@ -63,7 +64,7 @@ export function createWorld(scene, options = {}) {
     roughness: 0.86,
     metalness: 0.08,
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(320, 320), groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(440, 440), groundMat);
   ground.rotation.x = -Math.PI / 2;
   applyShadow(ground, false, true);
   scene.add(ground);
@@ -119,35 +120,35 @@ export function createWorld(scene, options = {}) {
   buildEastIndustrialZone();
   buildBossArenaLandmarks();
 
-  // 既有布局工业储液罐、导能信标塔与架空管线（明亮白昼配色）
-  addTank(-24, -18, 0xd8e5ef, 0x2ea3e8);
-  addTank(30, -30, 0xd8e5ef, 0xff9b3d);
-  addTank(-46, -8, 0xd8e5ef, 0x8f7dff);
-  addTank(46, 36, 0xd8e5ef, 0xff7b36);
+  // 既有布局工业储液罐、导能信标塔与架空管线（适配 160x160 扩大场地）
+  addTank(-28, -18, 0xd8e5ef, 0x2ea3e8);
+  addTank(38, -36, 0xd8e5ef, 0xff9b3d);
+  addTank(-62, -10, 0xd8e5ef, 0x8f7dff);
+  addTank(62, 46, 0xd8e5ef, 0xff7b36);
 
-  addPylon(-22, 28, 0x2ea3e8);
-  addPylon(22, 32, 0x2ea3e8);
-  addPylon(-22, -8, 0x2fd68e);
-  addPylon(24, -26, 0x9b7cff);
-  addPylon(-20, -34, 0xff9b3d);
-  addPylon(34, -22, 0xff7b36);
+  addPylon(-28, 34, 0x2ea3e8);
+  addPylon(26, 40, 0x2ea3e8);
+  addPylon(-28, -10, 0x2fd68e);
+  addPylon(32, -32, 0x9b7cff);
+  addPylon(-26, -38, 0xff9b3d);
+  addPylon(46, -20, 0xff7b36);
 
-  addPipe(-48, 43, -22, 43, 5.2, 0x8da6b8);
-  addPipe(-48, 43, -48, 20, 5.2, 0x8da6b8);
-  addPipe(22, 46, 48, 46, 5.2, 0x8da6b8);
-  addPipe(48, 46, 48, 20, 5.2, 0x8da6b8);
-  addPipe(-48, -48, -24, -48, 5.5, 0x7b95a8);
-  addPipe(24, -48, 48, -48, 5.5, 0x7b95a8);
+  addPipe(-66, 56, -30, 56, 5.2, 0x8da6b8);
+  addPipe(-66, 56, -66, 26, 5.2, 0x8da6b8);
+  addPipe(30, 58, 66, 58, 5.2, 0x8da6b8);
+  addPipe(66, 58, 66, 28, 5.2, 0x8da6b8);
+  addPipe(-66, -60, -38, -60, 5.5, 0x7b95a8);
+  addPipe(38, -60, 66, -60, 5.5, 0x7b95a8);
 
   // 区域柔和补光（控制强度避免冲淡白昼投影层次）
-  const bossLight = new THREE.PointLight(0xff526e, 44, 38, 2);
-  bossLight.position.set(0, 8.5, -48);
+  const bossLight = new THREE.PointLight(0xff526e, 52, 48, 2);
+  bossLight.position.set(ZONES.boss.x, 9.5, ZONES.boss.z);
   scene.add(bossLight);
-  const hotLight = new THREE.PointLight(0xff8e3c, 32, 28, 2);
-  hotLight.position.set(34, 7.2, 10);
+  const hotLight = new THREE.PointLight(0xff8e3c, 36, 32, 2);
+  hotLight.position.set(ZONES.hot.x, 7.5, ZONES.hot.z);
   scene.add(hotLight);
-  const sideLight = new THREE.PointLight(0x9a7dff, 28, 26, 2);
-  sideLight.position.set(-34, 6.8, 10);
+  const sideLight = new THREE.PointLight(0x9a7dff, 32, 30, 2);
+  sideLight.position.set(ZONES.side.x, 7.2, ZONES.side.z);
   scene.add(sideLight);
 
   // ============================================================
@@ -270,6 +271,7 @@ export function createWorld(scene, options = {}) {
 
   return {
     colliders,
+    bossPillarColliders,
     cameraColliders,
     shootableObstacles,
     crates,
@@ -318,7 +320,7 @@ export function createWorld(scene, options = {}) {
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const sky = new THREE.Mesh(
-      new THREE.SphereGeometry(260, 32, 20),
+      new THREE.SphereGeometry(320, 32, 20),
       new THREE.MeshBasicMaterial({
         map: texture, side: THREE.BackSide, depthWrite: false, fog: false,
       }),
@@ -327,7 +329,7 @@ export function createWorld(scene, options = {}) {
     scene.add(sky);
 
     // 右上方清晰明亮的太阳圆盘与柔光外晕（面朝北侧基地时位于右上天空）
-    const sunPos = new THREE.Vector3(112, 108, -148);
+    const sunPos = new THREE.Vector3(136, 128, -180);
     const sunDisc = new THREE.Mesh(
       new THREE.SphereGeometry(8.5, 16, 12),
       new THREE.MeshBasicMaterial({ color: 0xfff8de, fog: false }),
@@ -416,7 +418,7 @@ export function createWorld(scene, options = {}) {
     updaters.push((dt, t) => {
       for (const c of clouds) {
         c.group.position.x += c.speed * dt;
-        if (c.group.position.x > 175) c.group.position.x = -175;
+        if (c.group.position.x > 210) c.group.position.x = -210;
         c.group.position.y = c.baseY + Math.sin(t * 0.35 + c.phase) * 0.35;
       }
     });
@@ -493,10 +495,11 @@ export function createWorld(scene, options = {}) {
   }
 
   function buildZonePadsAndRings() {
-    // 1) 南侧入口停机坪（0, 48）
+    // 1) 南侧入口停机坪（ZONES.entrance）
+    const helipadSize = ZONES.entrance.r * 2.04;
     const helipadTex = createHelipadTexture();
     const helipad = new THREE.Mesh(
-      new THREE.PlaneGeometry(12.2, 12.2),
+      new THREE.PlaneGeometry(helipadSize, helipadSize),
       new THREE.MeshStandardMaterial({
         map: helipadTex,
         transparent: true,
@@ -512,7 +515,8 @@ export function createWorld(scene, options = {}) {
     // 停机坪四角导航信标灯（不阻挡玩家移动）
     const beaconBodyMat = new THREE.MeshStandardMaterial({ color: 0x374c5f, roughness: 0.45, metalness: 0.55 });
     const beaconLights = [];
-    for (const [bx, bz] of [[-4.4, -4.4], [4.4, -4.4], [-4.4, 4.4], [4.4, 4.4]]) {
+    const beaconOff = ZONES.entrance.r * 0.74;
+    for (const [bx, bz] of [[-beaconOff, -beaconOff], [beaconOff, -beaconOff], [-beaconOff, beaconOff], [beaconOff, beaconOff]]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 0.48, 6), beaconBodyMat);
       post.position.set(ZONES.entrance.x + bx, 0.24, ZONES.entrance.z + bz);
       applyShadow(post, true, true);
@@ -622,7 +626,9 @@ export function createWorld(scene, options = {}) {
   }
 
   function buildPerimeterFortifications() {
-    const wallTexLong = createWallTexture(22, 1);
+    const wallOffset = ARENA.halfSize + 1;
+    const wallLen = ARENA.halfSize * 2 + 4;
+    const wallTexLong = createWallTexture(Math.round(wallLen / 5.6), 1);
     const wallMat = new THREE.MeshStandardMaterial({
       map: wallTexLong,
       roughness: 0.74,
@@ -658,16 +664,16 @@ export function createWorld(scene, options = {}) {
       scene.add(strip);
     };
 
-    addPerimeterWall(0, 61, 124, 1.4);
-    addPerimeterWall(0, -61, 124, 1.4);
-    addPerimeterWall(61, 0, 1.4, 124);
-    addPerimeterWall(-61, 0, 1.4, 124);
+    addPerimeterWall(0, wallOffset, wallLen, 1.4);
+    addPerimeterWall(0, -wallOffset, wallLen, 1.4);
+    addPerimeterWall(wallOffset, 0, 1.4, wallLen);
+    addPerimeterWall(-wallOffset, 0, 1.4, wallLen);
 
-    // 每隔 15 单位布置斜撑扶壁立柱 + 顶部安全信标
+    // 沿外墙等距布置斜撑扶壁立柱 + 顶部安全信标
     const beaconMat = new THREE.MeshStandardMaterial({
       color: 0xffa63b, emissive: 0xff8c24, emissiveIntensity: 1.0, roughness: 0.3,
     });
-    const stations = [-45, -30, -15, 0, 15, 30, 45];
+    const stations = [-64, -48, -32, -16, 0, 16, 32, 48, 64];
     const addButtress = (x, z, rotY) => {
       const g = new THREE.Group();
       const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.15, 3.25, 1.9), buttressMat);
@@ -690,10 +696,10 @@ export function createWorld(scene, options = {}) {
     };
 
     for (const s of stations) {
-      addButtress(s, 61, 0);
-      addButtress(s, -61, Math.PI);
-      addButtress(61, s, -Math.PI / 2);
-      addButtress(-61, s, Math.PI / 2);
+      addButtress(s, wallOffset, 0);
+      addButtress(s, -wallOffset, Math.PI);
+      addButtress(wallOffset, s, -Math.PI / 2);
+      addButtress(-wallOffset, s, Math.PI / 2);
     }
 
     // 四个角落的雷达瞭望塔（带旋转雷达天线）
@@ -704,8 +710,9 @@ export function createWorld(scene, options = {}) {
     });
     const dishMat = new THREE.MeshStandardMaterial({ color: 0xeaf2f8, roughness: 0.45, metalness: 0.35, side: THREE.DoubleSide });
     const radarHeads = [];
+    const corner = ARENA.halfSize + 1.5;
 
-    for (const [cx, cz] of [[-61.5, -61.5], [61.5, -61.5], [-61.5, 61.5], [61.5, 61.5]]) {
+    for (const [cx, cz] of [[-corner, -corner], [corner, -corner], [-corner, corner], [corner, corner]]) {
       const tower = new THREE.Group();
 
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 2.35, 7.6, 6), towerBodyMat);
@@ -831,6 +838,7 @@ export function createWorld(scene, options = {}) {
     colliders.push({
       minX: o.x - o.w / 2, maxX: o.x + o.w / 2,
       minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2,
+      h: o.h + 0.15,
     });
   }
 
@@ -894,6 +902,7 @@ export function createWorld(scene, options = {}) {
     colliders.push({
       minX: o.x - o.w / 2, maxX: o.x + o.w / 2,
       minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2,
+      h: o.h + 0.15,
     });
   }
 
@@ -915,6 +924,7 @@ export function createWorld(scene, options = {}) {
     plinth.position.y = 0.13;
     applyShadow(plinth, true, true);
     group.add(plinth);
+    registerSolidMesh(plinth);
 
     // 主机柜体
     const coreH = o.h - 0.34;
@@ -951,6 +961,7 @@ export function createWorld(scene, options = {}) {
     colliders.push({
       minX: o.x - o.w / 2, maxX: o.x + o.w / 2,
       minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2,
+      h: o.h + 0.2,
     });
   }
 
@@ -975,6 +986,7 @@ export function createWorld(scene, options = {}) {
     foot.position.y = 0.325;
     applyShadow(foot, true, true);
     group.add(foot);
+    registerSolidMesh(foot);
 
     // 主立柱体
     const shaft = new THREE.Mesh(new THREE.BoxGeometry(o.w, o.h - 0.65, o.d), armorDark);
@@ -1019,10 +1031,13 @@ export function createWorld(scene, options = {}) {
     group.position.set(o.x, 0, o.z);
     scene.add(group);
 
-    colliders.push({
+    const pillarBox = {
       minX: o.x - o.w / 2, maxX: o.x + o.w / 2,
       minZ: o.z - o.d / 2, maxZ: o.z + o.d / 2,
-    });
+      h: o.h + 0.8,
+    };
+    colliders.push(pillarBox);
+    bossPillarColliders.push({ ...pillarBox, x: o.x, z: o.z });
 
     updaters.push((dt, t) => {
       arcCore.rotation.y += dt * 1.9;
@@ -1095,6 +1110,16 @@ export function createWorld(scene, options = {}) {
       leg.rotation.x = -0.34;
       applyShadow(leg, true, true);
       archGroup.add(leg);
+      registerSolidMesh(leg);
+
+      // 拱架落地支脚精确碰撞盒（防止从外倾柱脚穿模穿过）
+      const fx = Math.sin(a) * 3.15;
+      const fz = Math.cos(a) * 3.15;
+      colliders.push({
+        minX: fx - 0.45, maxX: fx + 0.45,
+        minZ: fz - 0.45, maxZ: fz + 0.45,
+        h: 3.4,
+      });
 
       const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.8, 0.44), deckDarkMat);
       upperArm.position.set(0, 4.65, 1.65);
@@ -1161,7 +1186,7 @@ export function createWorld(scene, options = {}) {
 
     baseGroup.position.set(0, 0, 0);
     scene.add(baseGroup);
-    colliders.push({ minX: -0.9, maxX: 0.9, minZ: -0.9, maxZ: 0.9 });
+    colliders.push({ minX: -1.15, maxX: 1.15, minZ: -1.15, maxZ: 1.15, h: 7.2 });
 
     updaters.push((dt, t) => {
       baseCore.rotation.y += dt * 0.95;
@@ -1185,18 +1210,18 @@ export function createWorld(scene, options = {}) {
     });
   }
 
-  // ---------- 西侧小怪晶体开采区（-34, 10） ----------
+  // ---------- 西侧小怪晶体开采区（-46, 12） ----------
   function buildWestExcavationZone() {
     // Low-Poly 多面体岩块（布置在刷怪点外围，不挡战斗路线）
     const rockMat = new THREE.MeshStandardMaterial({
       color: 0x76899c, roughness: 0.88, metalness: 0.06, flatShading: true,
     });
     const rockSpots = [
-      [-43.5, 10, 1.55, 1.15, 1.4],
-      [-42.5, 18.5, 1.3, 1.0, 1.2],
-      [-31, 3.2, 1.25, 0.9, 1.15],
-      [-26.5, 22.8, 1.4, 1.05, 1.2],
-      [-41.5, 0.5, 1.2, 0.85, 1.1],
+      [-57.5, 11, 1.6, 1.15, 1.45],
+      [-56.5, 22.5, 1.35, 1.0, 1.25],
+      [-44, 1.5, 1.25, 0.9, 1.15],
+      [-35.5, 27.5, 1.4, 1.05, 1.2],
+      [-55.5, 0.5, 1.2, 0.85, 1.1],
     ];
     for (const [rx, rz, sx, sy, sz] of rockSpots) {
       const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(1.15, 0), rockMat);
@@ -1205,33 +1230,47 @@ export function createWorld(scene, options = {}) {
       rock.rotation.set(rx * 0.2, rz * 0.3, 0.15);
       applyShadow(rock, true, true);
       scene.add(rock);
+      registerSolidMesh(rock);
+      const halfW = 1.05 * sx;
+      const halfD = 1.05 * sz;
+      colliders.push({
+        minX: rx - halfW, maxX: rx + halfW,
+        minZ: rz - halfD, maxZ: rz + halfD,
+        h: sy * 1.55,
+      });
     }
 
     // 裂缝涌出的发光紫晶簇
-    addCrystalCluster(-42, 10, 0x8f7dff);
-    addCrystalCluster(-30, 5, 0xa58bff);
-    addCrystalCluster(-29, 24, 0x8f7dff);
-    addCrystalCluster(-43, 17, 0xb196ff);
-    addCrystalCluster(42, 18, 0xffaa4c);
-    addCrystalCluster(26, 26, 0xffd166);
-    addCrystalCluster(10, -17, 0x45c8ff);
+    addCrystalCluster(-56, 11, 0x8f7dff);
+    addCrystalCluster(-43, 3.5, 0xa58bff);
+    addCrystalCluster(-37, 28, 0x8f7dff);
+    addCrystalCluster(-56.5, 21, 0xb196ff);
+    addCrystalCluster(56, 21, 0xffaa4c);
+    addCrystalCluster(36, 30, 0xffd166);
+    addCrystalCluster(14, -18, 0x45c8ff);
 
-    // 矿区小型采矿设备箱（装饰，贴近岩堆）
+    // 矿区小型采矿设备箱（装饰，贴近岩堆；加入实体碰撞避免穿模）
     const equipMat = new THREE.MeshStandardMaterial({
       map: panelTexSlateHazard, roughness: 0.55, metalness: 0.32,
     });
-    for (const [mx, mz, ry] of [[-42, 14, 0.35], [-34.5, 2.5, -0.2]]) {
+    for (const [mx, mz, ry] of [[-55.5, 14.5, 0.35], [-46.5, 1.5, -0.2]]) {
       const crate = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.9, 0.95), equipMat);
       crate.position.set(mx, 0.45, mz);
       crate.rotation.y = ry;
       applyShadow(crate, true, true);
       scene.add(crate);
+      registerSolidMesh(crate);
+      colliders.push({
+        minX: mx - 0.72, maxX: mx + 0.72,
+        minZ: mz - 0.72, maxZ: mz + 0.72,
+        h: 1.05,
+      });
     }
   }
 
-  // ---------- 东侧精英重工业区（34, 10） ----------
+  // ---------- 东侧精英重工业区（46, 12） ----------
   function buildEastIndustrialZone() {
-    // 跨越精英区的高耸钢结构龙门架（柱脚设于 x=24.2 与 x=44.2, z=10，中间完全通畅）
+    // 跨越精英区的高耸钢结构龙门架（柱脚设于 x=35.2 与 x=56.8, z=12，中间完全通畅）
     const steelYellowMat = new THREE.MeshStandardMaterial({
       color: 0xe89432, roughness: 0.48, metalness: 0.42, flatShading: true,
     });
@@ -1243,8 +1282,8 @@ export function createWorld(scene, options = {}) {
     });
 
     const gantry = new THREE.Group();
-    const span = 20.0;
-    const height = 7.2;
+    const span = 21.6;
+    const height = 7.4;
 
     for (const side of [-1, 1]) {
       const lx = side * (span / 2);
@@ -1254,6 +1293,7 @@ export function createWorld(scene, options = {}) {
         leg.position.set(lx, height / 2, lz);
         applyShadow(leg, true, true);
         gantry.add(leg);
+        registerSolidMesh(leg);
       }
       const foot = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.5, 2.5), steelYellowMat);
       foot.position.set(lx, 0.25, 0);
@@ -1295,39 +1335,42 @@ export function createWorld(scene, options = {}) {
     trolley.position.set(0, height - 0.15, 0);
     gantry.add(trolley);
 
-    gantry.position.set(34.2, 0, 10);
+    const gxCenter = ZONES.hot.x;
+    const gzCenter = ZONES.hot.z;
+    gantry.position.set(gxCenter, 0, gzCenter);
     scene.add(gantry);
 
-    // 龙门柱脚避让碰撞盒（位于区域最外缘，不阻塞通道）
-    colliders.push({ minX: 23.6, maxX: 24.8, minZ: 8.8, maxZ: 11.2 });
-    colliders.push({ minX: 43.6, maxX: 44.8, minZ: 8.8, maxZ: 11.2 });
+    // 龙门柱脚避让碰撞盒（位于区域最外缘 x=35.2 与 x=56.8，不阻塞通道）
+    colliders.push({ minX: 34.5, maxX: 35.9, minZ: gzCenter - 1.3, maxZ: gzCenter + 1.3, h: height });
+    colliders.push({ minX: 56.1, maxX: 57.5, minZ: gzCenter - 1.3, maxZ: gzCenter + 1.3, h: height });
 
     // 东侧外缘增设高压储罐与连接管道
-    addTank(48, 8, 0xd9e6f0, 0xff9436);
-    addTank(48, 13, 0xd9e6f0, 0xff9436);
-    addPipe(48, 8, 48, 13, 2.5, 0x5c778c);
+    addTank(64, 9, 0xd9e6f0, 0xff9436);
+    addTank(64, 15, 0xd9e6f0, 0xff9436);
+    addPipe(64, 9, 64, 15, 2.5, 0x5c778c);
 
     updaters.push((dt, t) => {
-      trolley.position.x = Math.sin(t * 0.45) * 6.2;
+      trolley.position.x = Math.sin(t * 0.45) * 6.8;
     });
   }
 
-  // ---------- 北侧 Boss 区入口警戒门柱（z = -36 两侧） ----------
+  // ---------- 北侧 Boss 区入口警戒门柱（z = -42 两侧） ----------
   function buildBossArenaLandmarks() {
     const postMat = new THREE.MeshStandardMaterial({ color: 0x344352, roughness: 0.48, metalness: 0.55 });
     const warnMat = new THREE.MeshStandardMaterial({
       color: 0xff526e, emissive: 0xff2b4f, emissiveIntensity: 1.5, roughness: 0.25,
     });
     const gateBeacons = [];
-    for (const gx of [-11.5, 11.5]) {
+    for (const gx of [-14, 14]) {
       const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.68, 3.8, 6), postMat);
       pillar.position.set(gx, 1.9, ARENA.bossZoneMinZ);
       applyShadow(pillar, true, true);
       scene.add(pillar);
       registerSolidMesh(pillar);
       colliders.push({
-        minX: gx - 0.65, maxX: gx + 0.65,
-        minZ: ARENA.bossZoneMinZ - 0.65, maxZ: ARENA.bossZoneMinZ + 0.65,
+        minX: gx - 0.72, maxX: gx + 0.72,
+        minZ: ARENA.bossZoneMinZ - 0.72, maxZ: ARENA.bossZoneMinZ + 0.72,
+        h: 4.0,
       });
 
       const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.28, 6), warnMat);
@@ -1383,7 +1426,7 @@ export function createWorld(scene, options = {}) {
 
     group.position.set(x, 0, z);
     scene.add(group);
-    colliders.push({ minX: x - 1.4, maxX: x + 1.4, minZ: z - 1.4, maxZ: z + 1.4 });
+    colliders.push({ minX: x - 1.4, maxX: x + 1.4, minZ: z - 1.4, maxZ: z + 1.4, h: 3.3 });
   }
 
   function addPylon(x, z, color) {
@@ -1395,6 +1438,7 @@ export function createWorld(scene, options = {}) {
     base.position.y = 0.2;
     applyShadow(base, true, true);
     group.add(base);
+    registerSolidMesh(base);
 
     const mast = new THREE.Mesh(
       new THREE.CylinderGeometry(0.18, 0.28, 4.4, 6),
@@ -1403,6 +1447,7 @@ export function createWorld(scene, options = {}) {
     mast.position.y = 2.35;
     applyShadow(mast, true, true);
     group.add(mast);
+    registerSolidMesh(mast);
 
     const orb = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.42, 0),
@@ -1421,7 +1466,7 @@ export function createWorld(scene, options = {}) {
 
     group.position.set(x, 0, z);
     scene.add(group);
-    colliders.push({ minX: x - 0.65, maxX: x + 0.65, minZ: z - 0.65, maxZ: z + 0.65 });
+    colliders.push({ minX: x - 0.78, maxX: x + 0.78, minZ: z - 0.78, maxZ: z + 0.78, h: 4.8 });
 
     updaters.push((dt, t) => {
       orb.rotation.y += dt * 1.25;
@@ -1468,6 +1513,8 @@ export function createWorld(scene, options = {}) {
 
     group.position.set(x, 0, z);
     scene.add(group);
+    registerSolidMesh(rockBase);
+    colliders.push({ minX: x - 1.0, maxX: x + 1.0, minZ: z - 1.0, maxZ: z + 1.0, h: 1.65 });
     updaters.push((dt, t) => {
       ring.scale.setScalar(1 + 0.08 * Math.sin(t * 2 + x));
     });
@@ -1495,6 +1542,8 @@ export function createWorld(scene, options = {}) {
       post.position.set(px, y / 2, pz);
       applyShadow(post, true, true);
       scene.add(post);
+      registerSolidMesh(post);
+      colliders.push({ minX: px - 0.32, maxX: px + 0.32, minZ: pz - 0.32, maxZ: pz + 0.32, h: y });
     }
   }
 
@@ -1642,6 +1691,13 @@ export function createWorld(scene, options = {}) {
 
     group.position.set(cfg.x, 0, cfg.z);
     scene.add(group);
+    registerSolidMesh(box);
+    const podR = isAir ? 1.05 : 0.92;
+    colliders.push({
+      minX: cfg.x - podR, maxX: cfg.x + podR,
+      minZ: cfg.z - podR, maxZ: cfg.z + podR,
+      h: isAir ? 2.4 : 1.7,
+    });
 
     const crate = {
       ...cfg,
@@ -1752,8 +1808,9 @@ export function createWorld(scene, options = {}) {
     scene.add(group);
 
     colliders.push({
-      minX: cfg.x - 1.25, maxX: cfg.x + 1.25,
-      minZ: cfg.z - 1.25, maxZ: cfg.z + 1.25,
+      minX: cfg.x - 1.48, maxX: cfg.x + 1.48,
+      minZ: cfg.z - 1.48, maxZ: cfg.z + 1.48,
+      h: 2.8,
     });
 
     updaters.push((dt, t) => {
@@ -1792,24 +1849,24 @@ export function createWorld(scene, options = {}) {
 
     const mountainSpecs = [
       // 北侧（Boss 方向主视野）
-      [-108, -118, 34, 42, 6, true],
-      [-56, -138, 44, 52, 5, true],
-      [62, -132, 42, 48, 6, true],
-      [115, -112, 36, 40, 5, true],
-      [-18, -158, 52, 58, 7, false],
-      [28, -155, 48, 54, 6, false],
+      [-136, -152, 38, 46, 6, true],
+      [-72, -172, 48, 58, 5, true],
+      [76, -166, 46, 54, 6, true],
+      [142, -146, 40, 46, 5, true],
+      [-24, -195, 58, 64, 7, false],
+      [34, -192, 54, 60, 6, false],
       // 东西两侧层峦
-      [-136, -55, 38, 44, 6, true],
-      [-142, 12, 42, 48, 5, false],
-      [-128, 74, 34, 38, 6, true],
-      [134, -48, 38, 42, 6, true],
-      [144, 18, 44, 46, 5, false],
-      [126, 78, 36, 40, 6, true],
+      [-168, -68, 42, 48, 6, true],
+      [-176, 16, 46, 52, 5, false],
+      [-160, 92, 38, 42, 6, true],
+      [166, -60, 42, 46, 6, true],
+      [178, 22, 48, 52, 5, false],
+      [158, 96, 40, 44, 6, true],
       // 南侧远山
-      [-86, 128, 40, 44, 6, false],
-      [-18, 146, 46, 48, 5, false],
-      [48, 138, 42, 44, 6, false],
-      [96, 118, 34, 36, 5, true],
+      [-110, 160, 44, 48, 6, false],
+      [-22, 180, 50, 54, 5, false],
+      [60, 172, 46, 48, 6, false],
+      [120, 148, 38, 42, 5, true],
     ];
 
     for (const [mx, mz, r, h, segs, hasCap] of mountainSpecs) {
@@ -1839,11 +1896,11 @@ export function createWorld(scene, options = {}) {
     });
 
     const turbineSpecs = [
-      [-82, -56, 38, 0.38, 0.72],
-      [86, -44, 42, -0.45, 0.65],
-      [-88, 36, 36, 0.95, 0.8],
-      [84, 52, 40, -1.1, 0.68],
-      [-46, -102, 44, 0.15, 0.62],
+      [-106, -70, 40, 0.38, 0.72],
+      [110, -56, 44, -0.45, 0.65],
+      [-112, 46, 38, 0.95, 0.8],
+      [108, 64, 42, -1.1, 0.68],
+      [-58, -132, 48, 0.15, 0.62],
     ];
     const rotors = [];
 
@@ -1936,20 +1993,20 @@ export function createWorld(scene, options = {}) {
       scene.add(field);
     };
 
-    addSolarField(-76, -8, 3, 3, 0.12);
-    addSolarField(78, 12, 3, 3, -0.15);
-    addSolarField(72, -66, 2, 3, -0.35);
+    addSolarField(-100, -10, 3, 3, 0.12);
+    addSolarField(102, 14, 3, 3, -0.15);
+    addSolarField(96, -86, 2, 3, -0.35);
 
     // 4) 远景科幻能源天际线建筑群
-    addDistantTower(-74, -36, 24, 0xc9dae6, 0x3ec8ff);
-    addDistantTower(76, -24, 21, 0xc3d5e2, 0xffa63b);
-    addDistantTower(-72, 26, 18, 0xd1e0eb, 0x3ddc97);
-    addDistantTower(74, 42, 26, 0xc9dae6, 0x3ec8ff);
-    addDistantTower(-32, 86, 20, 0xc3d5e2, 0x3ec8ff);
-    addDistantTower(36, 88, 22, 0xd1e0eb, 0xffa63b);
+    addDistantTower(-98, -46, 26, 0xc9dae6, 0x3ec8ff);
+    addDistantTower(100, -30, 24, 0xc3d5e2, 0xffa63b);
+    addDistantTower(-96, 34, 20, 0xd1e0eb, 0x3ddc97);
+    addDistantTower(98, 54, 28, 0xc9dae6, 0x3ec8ff);
+    addDistantTower(-42, 110, 22, 0xc3d5e2, 0x3ec8ff);
+    addDistantTower(46, 112, 24, 0xd1e0eb, 0xffa63b);
 
     // 5) 北侧 Boss 区正后方巨型矩阵能源尖塔（TPS 核心视觉锚点）
-    buildNorthernEnergySpire(0, -96);
+    buildNorthernEnergySpire(0, -124);
   }
 
   function addDistantTower(x, z, h, bodyColor, accentColor) {
@@ -2066,9 +2123,9 @@ export function createWorld(scene, options = {}) {
     const navAmberMat = new THREE.MeshBasicMaterial({ color: 0xffb84d });
 
     const droneConfigs = [
-      { rx: 32, rz: 28, y: 23.5, speed: 0.28, phase: 0.4, cx: 0, cz: 0 },
-      { rx: 44, rz: 20, y: 27.0, speed: -0.22, phase: 2.3, cx: 0, cz: -14 },
-      { rx: 24, rz: 36, y: 29.5, speed: 0.24, phase: 4.1, cx: 8, cz: 10 },
+      { rx: 44, rz: 38, y: 24.5, speed: 0.24, phase: 0.4, cx: 0, cz: 0 },
+      { rx: 56, rz: 28, y: 28.5, speed: -0.20, phase: 2.3, cx: 0, cz: -18 },
+      { rx: 34, rz: 46, y: 31.0, speed: 0.21, phase: 4.1, cx: 10, cz: 12 },
     ];
 
     const drones = [];
@@ -2125,10 +2182,11 @@ export function createWorld(scene, options = {}) {
     const cSun = new THREE.Color(0xfff4cf);
     const cWhite = new THREE.Color(0xffffff);
 
+    const moteSpread = ARENA.halfSize * 2 - 8;
     for (let i = 0; i < count; i += 1) {
-      positions[i * 3] = (Math.random() - 0.5) * 112;
+      positions[i * 3] = (Math.random() - 0.5) * moteSpread;
       positions[i * 3 + 1] = 1.6 + Math.random() * 16.5;
-      positions[i * 3 + 2] = (Math.random() - 0.5) * 112;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * moteSpread;
       seeds[i] = Math.random() * Math.PI * 2;
 
       const pick = i % 3 === 0 ? cCyan : (i % 3 === 1 ? cSun : cWhite);

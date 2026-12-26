@@ -1,7 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 chcp 65001 >nul
-title 矩阵追猎：零号协议 v3 - 本地服务器
+title 矩阵追猎：零号协议 v3.1.0 - 本地服务器
 
 cd /d "%~dp0" || (
   echo [错误] 无法进入脚本所在目录。
@@ -29,7 +29,7 @@ if !NODE_MAJOR! LSS 18 (
 if "%PORT%"=="" set "PORT=4173"
 
 echo ============================================================
-echo   矩阵追猎：零号协议 v3（白昼 Low-Poly · 真越肩 TPS）
+echo   矩阵追猎：零号协议 v3.1.0（正后方 TPS · 360° 超广角 · Boss 重做）
 echo ============================================================
 echo.
 echo   游戏地址：  http://127.0.0.1:%PORT%/

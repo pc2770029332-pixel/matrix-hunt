@@ -19,43 +19,50 @@ export function damageAfterDefense(atk, def) {
 }
 
 /**
- * 圆形角色与 AABB 障碍物的碰撞解算。
+ * 圆形角色与 AABB 障碍物的碰撞解算（两轮迭代消除转角与夹缝穿模）。
  * pos 会被原地修改，bounds 为场地半边长。
  */
 export function resolveCircleCollisions(pos, radius, colliders, bounds) {
-  for (const b of colliders) {
-    const cx = clamp(pos.x, b.minX, b.maxX);
-    const cz = clamp(pos.z, b.minZ, b.maxZ);
-    let dx = pos.x - cx;
-    let dz = pos.z - cz;
-    const d2 = dx * dx + dz * dz;
-    if (d2 >= radius * radius) continue;
+  for (let iter = 0; iter < 2; iter += 1) {
+    let pushed = false;
+    for (const b of colliders) {
+      const cx = clamp(pos.x, b.minX, b.maxX);
+      const cz = clamp(pos.z, b.minZ, b.maxZ);
+      const dx = pos.x - cx;
+      const dz = pos.z - cz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= radius * radius) continue;
 
-    if (d2 > 1e-8) {
-      const d = Math.sqrt(d2);
-      const push = radius - d;
-      pos.x += (dx / d) * push;
-      pos.z += (dz / d) * push;
-    } else {
-      // 圆心已经落在盒子里：沿最近的一条边推出去
-      const left = pos.x - b.minX;
-      const right = b.maxX - pos.x;
-      const top = pos.z - b.minZ;
-      const bottom = b.maxZ - pos.z;
-      const m = Math.min(left, right, top, bottom);
-      if (m === left) pos.x = b.minX - radius;
-      else if (m === right) pos.x = b.maxX + radius;
-      else if (m === top) pos.z = b.minZ - radius;
-      else pos.z = b.maxZ + radius;
+      pushed = true;
+      if (d2 > 1e-8) {
+        const d = Math.sqrt(d2);
+        const push = radius - d + 0.002;
+        pos.x += (dx / d) * push;
+        pos.z += (dz / d) * push;
+      } else {
+        // 圆心已经落在盒子里：沿最近的一条边推出去
+        const left = pos.x - b.minX;
+        const right = b.maxX - pos.x;
+        const top = pos.z - b.minZ;
+        const bottom = b.maxZ - pos.z;
+        const m = Math.min(left, right, top, bottom);
+        if (m === left) pos.x = b.minX - radius - 0.002;
+        else if (m === right) pos.x = b.maxX + radius + 0.002;
+        else if (m === top) pos.z = b.minZ - radius - 0.002;
+        else pos.z = b.maxZ + radius + 0.002;
+      }
     }
+    pos.x = clamp(pos.x, -bounds, bounds);
+    pos.z = clamp(pos.z, -bounds, bounds);
+    if (!pushed) break;
   }
-  pos.x = clamp(pos.x, -bounds, bounds);
-  pos.z = clamp(pos.z, -bounds, bounds);
 }
 
-/** 点是否落在任一 AABB（可加 padding）里，用于子弹撞墙判定 */
-export function pointInColliders(x, z, colliders, padding = 0) {
+/** 点是否落在任一 AABB（可加 padding 与高度 y 过滤）里，用于子弹撞墙判定 */
+export function pointInColliders(x, z, colliders, padding = 0, y = 1.5) {
   for (const b of colliders) {
+    const maxY = b.h != null ? b.h : 3.2;
+    if (y > maxY + padding) continue;
     if (x > b.minX - padding && x < b.maxX + padding && z > b.minZ - padding && z < b.maxZ + padding) {
       return true;
     }

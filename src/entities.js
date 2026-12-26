@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  PLAYER_BASE, LEVEL, EQUIPMENT, ENEMY_TYPES, WEAPONS, WEAPON_DEFAULTS,
+  PLAYER_BASE, LEVEL, EQUIPMENT, ENEMY_TYPES, WEAPONS, WEAPON_DEFAULTS, SPAWNER_RULES,
 } from './config.js';
 import { clamp, makeHealthBar, makeLabelSprite } from './helpers.js';
 
@@ -584,6 +584,23 @@ export function createPlayer(scene) {
   scene.add(group);
   setShadows(group);
 
+  // 缓存玩家所有网格材质的原始透明状态，用于开镜（ADS）半透明/隐藏控制
+  const opacityRecords = new Map();
+  group.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i += 1) {
+      const m = mats[i];
+      if (!m || opacityRecords.has(m)) continue;
+      opacityRecords.set(m, {
+        transparent: Boolean(m.transparent),
+        opacity: typeof m.opacity === 'number' ? m.opacity : 1,
+        depthWrite: m.depthWrite !== undefined ? Boolean(m.depthWrite) : true,
+      });
+    }
+  });
+  let currentOpacityAlpha = 1;
+
   const armArmors = [
     leftArm.armExoShoulder,
     leftArm.armExoForearm,
@@ -704,16 +721,44 @@ export function createPlayer(scene) {
     const oldMax = this.maxHp;
     this.maxHp = this.base.maxHp
       + lvl * LEVEL.hp
-      + (this.equipment.chest ? 40 : 0);
+      + (this.equipment.chest ? (EQUIPMENT.chest.hp ?? 60) : 0);
     this.atk = this.base.atk
       + lvl * LEVEL.atk
-      + (this.equipment.arm ? 12 : 0);
+      + (this.equipment.arm ? (EQUIPMENT.arm.atk ?? 12) : 0);
     this.def = this.base.def
       + lvl * LEVEL.def
-      + (this.equipment.chest ? 8 : 0);
+      + (this.equipment.chest ? (EQUIPMENT.chest.def ?? 8) : 0);
     this.speed = this.base.speed + (this.equipment.leg ? EQUIPMENT.leg.speed : 0);
     if (this.maxHp > oldMax) this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - oldMax));
     this.hp = Math.min(this.hp, this.maxHp);
+  };
+
+  /** 开镜（ADS）玩家模型透明度控制：alpha <= 0.02 隐藏整机，>= 0.99 还原原始材质 */
+  player.setOpacity = function setOpacity(alpha) {
+    const a = clamp(Number.isFinite(alpha) ? alpha : 1, 0, 1);
+    currentOpacityAlpha = a;
+    if (a <= 0.02) {
+      group.visible = false;
+      return;
+    }
+    group.visible = true;
+    if (a >= 0.99) {
+      opacityRecords.forEach((orig, mat) => {
+        const changed = mat.transparent !== orig.transparent;
+        mat.transparent = orig.transparent;
+        mat.opacity = orig.opacity;
+        mat.depthWrite = orig.depthWrite;
+        if (changed) mat.needsUpdate = true;
+      });
+    } else {
+      opacityRecords.forEach((orig, mat) => {
+        const changed = !mat.transparent;
+        mat.transparent = true;
+        mat.opacity = orig.opacity * a;
+        mat.depthWrite = false;
+        if (changed) mat.needsUpdate = true;
+      });
+    }
   };
 
   /** 装备外观：三件外骨骼分别点亮不同部位；集齐后解锁左肩龙息导弹荚且光环变为金橙色 */
@@ -807,6 +852,7 @@ export function createPlayer(scene) {
     animState.muzzleFlashTimer = 0;
     animState.punchAnim = 0;
     animState.punchComboIndex = 0;
+    this.setOpacity(1);
     this.setWeaponVisual();
     this.setEquipmentVisuals();
     this.animate(0.016, { moving: false, time: 0 });
@@ -998,17 +1044,18 @@ export function createPlayer(scene) {
     // 7. 喷射背包尾焰动态变化
     const flameBase = 0.22 + sa * 0.35 + animState.dashBlend * 1.75;
     const flameFlicker = 0.85 + 0.28 * Math.sin(time * 42);
+    const alphaScale = currentOpacityAlpha < 0.99 ? currentOpacityAlpha : 1;
     for (let i = 0; i < thrusterFlames.length; i += 1) {
       const f = thrusterFlames[i];
       const scaleY = flameBase * flameFlicker;
       const scaleXZ = 0.65 + animState.dashBlend * 0.55;
       f.scale.set(scaleXZ, scaleY, scaleXZ);
       f.material.color.setHex(animState.dashBlend > 0.25 ? (this.equipment.leg ? 0x5effb8 : 0xffb347) : 0x38e4ff);
-      f.material.opacity = clamp(0.35 + sa * 0.25 + animState.dashBlend * 0.55, 0.2, 0.95);
+      f.material.opacity = clamp(0.35 + sa * 0.25 + animState.dashBlend * 0.55, 0.2, 0.95) * alphaScale;
     }
 
     // 8. 脚下光环柔和呼吸 + 受击闪白
-    this.parts.ring.material.opacity = 0.58 + 0.14 * Math.sin(time * 3.2);
+    this.parts.ring.material.opacity = (0.58 + 0.14 * Math.sin(time * 3.2)) * alphaScale;
     applyStatusTint(tintRecords, hitFlash, false, false, time);
   };
 
@@ -1546,6 +1593,38 @@ function buildBoss(group) {
     thrusterFlames.push(flame);
   }
 
+  // 矩阵力场护盾（双层半透明二十面体 + 发光线框外壳，默认隐藏）
+  const shieldGroup = new THREE.Group();
+  shieldGroup.position.set(0, 2.8, 0);
+  shieldGroup.visible = false;
+  const shieldMat = new THREE.MeshStandardMaterial({
+    color: 0x38dcff,
+    emissive: 0x6c8cff,
+    emissiveIntensity: 1.5,
+    flatShading: true,
+    roughness: 0.16,
+    metalness: 0.22,
+    transparent: true,
+    opacity: 0.26,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const shieldDome = new THREE.Mesh(new THREE.IcosahedronGeometry(3.8, 1), shieldMat);
+  shieldDome.userData.noShadow = true;
+  shieldGroup.add(shieldDome);
+
+  const shieldWireMat = new THREE.MeshBasicMaterial({
+    color: 0x8ef2ff,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+  });
+  const shieldWire = new THREE.Mesh(new THREE.IcosahedronGeometry(3.86, 1), shieldWireMat);
+  shieldWire.userData.noShadow = true;
+  shieldGroup.add(shieldWire);
+  group.add(shieldGroup);
+
   return {
     shatterColor: 0xff3b5c,
     tintRecords,
@@ -1566,6 +1645,9 @@ function buildBoss(group) {
       dorsalPods,
       podGlows,
       thrusterFlames,
+      shieldGroup,
+      shieldMat,
+      shieldWireMat,
     },
   };
 }
@@ -1578,9 +1660,17 @@ export function createEnemy(scene, spawn) {
   const isBoss = spawn.type === 'boss';
   const elite = Boolean(spawn.elite) && !isBoss;
   const bounty = Boolean(spawn.bounty);
+  const maxTier = SPAWNER_RULES.maxTier || 6;
+  const spawnTier = isBoss ? 0 : clamp(Math.round(spawn.tier || 0), 0, maxTier);
   const rank = isBoss ? 4 : elite ? 3 : bounty ? 2 : 1;
-  const scale = isBoss ? 0.96 : elite ? 1.32 : 1;
-  const enemyName = spawn.name || def.name;
+  const scale = (isBoss ? 0.96 : elite ? 1.32 : 1) * (1 + spawnTier * 0.025);
+  const baseName = spawn.name || def.name;
+  const tierSuffix = spawnTier >= maxTier
+    ? ' [满阶]'
+    : spawnTier > 0
+      ? ` · 强+${spawnTier}`
+      : '';
+  const enemyName = `${baseName}${tierSuffix}`;
 
   const group = new THREE.Group();
   let built;
@@ -1622,17 +1712,24 @@ export function createEnemy(scene, spawn) {
   if (isBoss) group.rotation.y = 0;
   scene.add(group);
 
-  // 悬赏目标（固定命名怪）比普通副本略强；Boss 不额外乘算
+  // 悬赏目标（固定命名怪）比普通副本略强；刷怪笼随波次递增但有顶点封顶
   const bountyHp = bounty && !isBoss ? 1.2 : 1;
   const bountyAtk = bounty && !isBoss ? 1.12 : 1;
   const bountyXp = bounty && !isBoss ? 1.4 : 1;
   const bountyCrystals = bounty && !isBoss ? 1.5 : 1;
-  const hp = Math.round(def.hp * (elite ? 2.2 : 1) * bountyHp);
+  const tierHpMult = 1 + spawnTier * (SPAWNER_RULES.hpPerTier || 0.14);
+  const tierAtkMult = 1 + spawnTier * (SPAWNER_RULES.atkPerTier || 0.10);
+  const tierDefAdd = Math.floor(spawnTier / 2) * (SPAWNER_RULES.defPerTwoTiers || 1);
+  const tierCrystalMult = 1 + spawnTier * (SPAWNER_RULES.crystalPerTier || 0.18);
+  const tierXpMult = 1 + spawnTier * (SPAWNER_RULES.xpPerTier || 0.12);
+  const hp = Math.round(def.hp * (elite ? 2.2 : 1) * bountyHp * tierHpMult);
 
   const enemy = {
     key: spawn.type,
     type: spawn.type,
     name: enemyName,
+    baseName,
+    spawnTier,
     isBoss,
     elite,
     bounty,
@@ -1645,12 +1742,12 @@ export function createEnemy(scene, spawn) {
     home: { x: spawn.x, z: spawn.z },
     hp,
     maxHp: hp,
-    atk: Math.round(def.atk * (elite ? 1.35 : 1) * bountyAtk),
-    def: def.def + (elite ? 2 : 0),
+    atk: Math.round(def.atk * (elite ? 1.35 : 1) * bountyAtk * tierAtkMult),
+    def: def.def + (elite ? 2 : 0) + tierDefAdd,
     speed: def.speed,
-    radius: def.radius * (elite ? 1.2 : 1),
-    xp: Math.round(def.xp * (elite ? 2.2 : 1) * bountyXp),
-    crystals: Math.round(def.crystals * (elite ? 2.2 : 1) * bountyCrystals),
+    radius: def.radius * (elite ? 1.2 : 1) * (1 + spawnTier * 0.02),
+    xp: Math.round(def.xp * (elite ? 2.2 : 1) * bountyXp * tierXpMult),
+    crystals: Math.round(def.crystals * (elite ? 2.3 : 1) * bountyCrystals * tierCrystalMult),
     aggroRange: def.aggroRange,
     attackRange: def.attackRange,
     attackCooldown: def.attackCooldown,
@@ -1719,6 +1816,15 @@ export function createEnemy(scene, spawn) {
     return out.set(this.pos.x, this.pos.y + this.height * 0.6, this.pos.z);
   };
 
+  /** 获取 Boss 胸口反应核心（或普通敌人胸腔中心）的世界坐标 */
+  enemy.getCoreWorldPos = function getCoreWorldPos(out = new THREE.Vector3()) {
+    if (this.isBoss && this.rig && this.rig.core) {
+      this.rig.core.updateWorldMatrix(true, false);
+      return this.rig.core.getWorldPosition(out);
+    }
+    return out.set(this.pos.x, this.pos.y + this.height * 0.55, this.pos.z);
+  };
+
   /** 敌人程序化关节动画 */
   enemy.animate = function animate(dt, anim = {}) {
     const safeDt = clamp(dt || 0.016, 0.001, 0.1);
@@ -1733,6 +1839,10 @@ export function createEnemy(scene, spawn) {
       burning = this.burnTime > 0,
       phase = this.phase,
       hitFlash = this.hitFlash,
+      shieldFrac = 0,
+      stunned = false,
+      charging = false,
+      lasering = false,
       time = 0,
     } = anim;
 
@@ -1841,14 +1951,29 @@ export function createEnemy(scene, spawn) {
         }
       }
     } else if (this.isBoss) {
-      // Boss 重装机甲·零号：沉重反关节步态 + 核心环变速旋转 + 背挂导弹荚随阶段展开 + 炮击/砸地动画
-      if (strideAmp > 0.02) walkPhase += safeDt * (3.8 + 1.8 * speedRatio) * slowMult;
+      // Boss 重装机甲·零号：沉重反关节步态 + 核心环变速旋转 + 护盾/瘫痪/冲锋/激光状态演出
+      if (strideAmp > 0.02 && !stunned) walkPhase += safeDt * (3.8 + 1.8 * speedRatio) * slowMult;
       const wp = walkPhase;
-      const sa = strideAmp;
+      const sa = stunned ? 0 : strideAmp;
       const pNum = clamp(phase || 1, 1, 3);
 
-      rig.pelvis.position.y = 2.35 + Math.abs(Math.sin(wp)) * 0.16 * sa + Math.sin(time * 2.0) * 0.05;
-      rig.pelvis.rotation.z = Math.sin(wp) * 0.055 * sa;
+      // 矩阵力场护盾可视化
+      if (rig.shieldGroup && rig.shieldMat) {
+        const sf = clamp(shieldFrac || 0, 0, 1);
+        const showShield = sf > 0;
+        rig.shieldGroup.visible = showShield;
+        if (showShield) {
+          rig.shieldGroup.rotation.y += safeDt * 0.65;
+          rig.shieldGroup.rotation.x = Math.sin(time * 0.9) * 0.12;
+          const shieldScale = 0.98 + 0.028 * Math.sin(time * 4.5);
+          rig.shieldGroup.scale.setScalar(shieldScale);
+          rig.shieldMat.opacity = 0.1 + 0.24 * sf;
+          rig.shieldMat.emissiveIntensity = 0.75 + 1.5 * sf + 0.25 * Math.sin(time * 8);
+          if (rig.shieldWireMat) {
+            rig.shieldWireMat.opacity = 0.22 + 0.48 * sf;
+          }
+        }
+      }
 
       // 反关节双腿沉重迈步
       const lStep = Math.sin(wp) * 0.44 * sa;
@@ -1858,23 +1983,92 @@ export function createEnemy(scene, spawn) {
       rig.rightLeg.hip.rotation.x = -rStep;
       rig.rightLeg.knee.rotation.x = -Math.max(0, -Math.cos(wp)) * 0.32 * sa;
 
-      // 上半身扭转与重击前压
-      rig.upperBody.rotation.y = Math.sin(wp) * 0.09 * sa - 0.16 * atkSwing;
-      rig.upperBody.rotation.x = 0.06 * sa + 0.16 * atkSwing;
+      // 默认姿态参数
+      let pelvisY = 2.35 + Math.abs(Math.sin(wp)) * 0.16 * sa + Math.sin(time * 2.0) * 0.05;
+      let pelvisZ = Math.sin(wp) * 0.055 * sa;
+      let upperX = 0.06 * sa + 0.16 * atkSwing;
+      let upperY = Math.sin(wp) * 0.09 * sa - 0.16 * atkSwing;
+      let headX = 0;
+      let headY = 0;
+      let headZ = 0;
+      let rArmX = -0.05 - 0.28 * atkSwing + Math.sin(time * 2.2) * 0.04;
+      let rArmZ = 0;
+      let lArmX = Math.sin(wp) * 0.25 * sa - 0.95 * atkSwing;
+      let lArmZ = 0;
+      let spinMult = pNum === 3 ? 3.2 : pNum === 2 ? 1.9 : 1.0;
+      const overcharge = 0.5 + 0.5 * Math.sin(time * (4 + pNum * 3.5));
+      let coreColorHex = 0xff6b7a;
+      let coreEmissiveHex = 0xff6b7a;
+      let coreEmissiveInt = 2.4 + (pNum - 1) * 1.1 + overcharge * 0.9;
+      let coreLightHex = 0xff3b5c;
+      let coreLightInt = 24 + (pNum - 1) * 12 + overcharge * 8;
+      let flameY = 0.75 + (pNum - 1) * 0.45 + 0.22 * Math.sin(time * 32);
+      let flameXZ = 1;
 
-      // 右炮臂水平瞄准与后坐 + 左铁拳砸击
-      rig.rightArm.rotation.x = -0.05 - 0.28 * atkSwing + Math.sin(time * 2.2) * 0.04;
+      if (stunned) {
+        // 破盾/撞柱瘫痪：俯身萎顿、双臂垂落、头部剧烈晃动、胸口核心琥珀闪烁
+        pelvisY -= 0.45;
+        pelvisZ = Math.sin(time * 8) * 0.03;
+        upperX = 0.35;
+        upperY = Math.sin(time * 10) * 0.06;
+        headX = 0.26 + Math.sin(time * 22) * 0.08;
+        headY = Math.sin(time * 28) * 0.24;
+        headZ = Math.cos(time * 24) * 0.18;
+        lArmX = 0.34;
+        lArmZ = 0.16;
+        rArmX = 0.36;
+        rArmZ = -0.16;
+        spinMult = 0.25;
+        const flicker = 0.35 + 0.65 * Math.abs(Math.sin(time * 26));
+        coreColorHex = 0xffaa2b;
+        coreEmissiveHex = 0xff8c1a;
+        coreEmissiveInt = 1.2 + flicker * 2.2;
+        coreLightHex = 0xff9b26;
+        coreLightInt = 14 + flicker * 18;
+        flameY = 0.35;
+      } else if (lasering) {
+        // 激光扫射：双臂大张、核心爆燃白红、双约束环极速狂转
+        upperX = -0.08;
+        lArmX = -0.25;
+        lArmZ = 0.85;
+        rArmX = -0.25;
+        rArmZ = -0.85;
+        spinMult = 8.5;
+        coreColorHex = 0xffe8ec;
+        coreEmissiveHex = 0xff3858;
+        coreEmissiveInt = 5.5;
+        coreLightHex = 0xff6b82;
+        coreLightInt = 52;
+        flameY = 1.6 + 0.25 * Math.sin(time * 40);
+      } else if (charging) {
+        // 冲锋突袭：机身凶猛前倾、推进器尾焰暴涨
+        upperX = 0.28;
+        lArmX = -0.65;
+        lArmZ = 0.18;
+        rArmX = 0.22;
+        rArmZ = -0.14;
+        flameY = 3.2 + 0.32 * Math.sin(time * 48);
+        flameXZ = 1.32;
+      }
+
+      rig.pelvis.position.y = pelvisY;
+      rig.pelvis.rotation.z = pelvisZ;
+      rig.upperBody.rotation.x = upperX;
+      rig.upperBody.rotation.y = upperY;
+      rig.head.rotation.set(headX, headY, headZ);
+      rig.rightArm.rotation.set(rArmX, 0, rArmZ);
       rig.cannon.position.z = 0.42 - 0.28 * atkSwing;
-      rig.leftArm.rotation.x = Math.sin(wp) * 0.25 * sa - 0.95 * atkSwing;
+      rig.leftArm.rotation.set(lArmX, 0, lArmZ);
 
-      // 反应核心与双约束环旋转（2/3 阶段超载加速与脉冲）
-      const spinMult = pNum === 3 ? 3.2 : pNum === 2 ? 1.9 : 1.0;
+      // 反应核心与双约束环旋转
       rig.coreRing1.rotation.z += safeDt * 1.8 * spinMult;
       rig.coreRing2.rotation.z -= safeDt * 1.2 * spinMult;
       rig.coreRing2.rotation.x = 0.25 + Math.sin(time * 2.2 * spinMult) * 0.2;
-      const overcharge = 0.5 + 0.5 * Math.sin(time * (4 + pNum * 3.5));
-      rig.core.material.emissiveIntensity = 2.4 + (pNum - 1) * 1.1 + overcharge * 0.9;
-      rig.coreLight.intensity = 24 + (pNum - 1) * 12 + overcharge * 8;
+      rig.core.material.color.setHex(coreColorHex);
+      rig.core.material.emissive.setHex(coreEmissiveHex);
+      rig.core.material.emissiveIntensity = coreEmissiveInt;
+      rig.coreLight.color.setHex(coreLightHex);
+      rig.coreLight.intensity = coreLightInt;
 
       // 背挂导弹荚随阶段展开并点亮弹头
       const podTargetAngle = pNum === 3 ? 0.58 : pNum === 2 ? 0.32 : 0.0;
@@ -1888,9 +2082,8 @@ export function createEnemy(scene, spawn) {
       }
 
       // 喷射器尾焰
-      const fScale = 0.75 + (pNum - 1) * 0.45 + 0.22 * Math.sin(time * 32);
       for (let i = 0; i < rig.thrusterFlames.length; i += 1) {
-        rig.thrusterFlames[i].scale.set(1, fScale, 1);
+        rig.thrusterFlames[i].scale.set(flameXZ, flameY, flameXZ);
       }
     }
 

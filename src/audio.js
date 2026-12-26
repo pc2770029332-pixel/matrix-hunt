@@ -123,6 +123,17 @@ export class SoundManager {
           if (!this.throttle('ads', 0.08)) return;
           this.tone({ start: 600, end: 360, duration: 0.05, type: 'triangle', volume: 0.035 });
           break;
+        case 'scope_in':
+          if (!this.throttle('scope', 0.08)) return;
+          this.noise({ duration: 0.035, volume: 0.04, filter: 'bandpass', freq: 3200, q: 2.4 });
+          this.tone({ start: 320, end: 480, duration: 0.045, type: 'sine', volume: 0.04 });
+          this.tone({ start: 1280, end: 1760, duration: 0.075, type: 'triangle', volume: 0.045, delay: 0.015 });
+          break;
+        case 'scope_out':
+          if (!this.throttle('scope', 0.08)) return;
+          this.noise({ duration: 0.03, volume: 0.028, filter: 'bandpass', freq: 2100, q: 2.0 });
+          this.tone({ start: 1180, end: 680, duration: 0.055, type: 'triangle', volume: 0.038 });
+          break;
         case 'shoulder_swap':
           this.tone({ start: 620, end: 760, duration: 0.05, type: 'triangle', volume: 0.045 });
           break;
@@ -247,6 +258,47 @@ export class SoundManager {
         case 'boss_slam':
           this.tone({ start: 60, end: 25, duration: 0.5, type: 'sine', volume: 0.28 });
           this.noise({ duration: 0.4, volume: 0.16, filter: 'lowpass', freq: 400 });
+          break;
+        case 'boss_charge':
+          this.tone({ start: 75, end: 42, duration: 0.55, type: 'sine', volume: 0.24 });
+          this.tone({ start: 120, end: 340, duration: 0.48, type: 'sawtooth', volume: 0.11 });
+          this.noise({ duration: 0.52, volume: 0.16, filter: 'bandpass', freq: 720, q: 0.9 });
+          break;
+        case 'boss_stun':
+          this.tone({ start: 140, end: 38, duration: 0.34, type: 'sine', volume: 0.26 });
+          this.noise({ duration: 0.16, volume: 0.14, filter: 'bandpass', freq: 1400, q: 2.0 });
+          this.tone({ start: 920, end: 140, duration: 0.58, type: 'sawtooth', volume: 0.09, delay: 0.05 });
+          this.tone({ start: 520, end: 95, duration: 0.52, type: 'triangle', volume: 0.08, delay: 0.08 });
+          break;
+        case 'boss_laser_charge':
+          this.tone({ start: 160, end: 780, duration: 0.65, type: 'sawtooth', volume: 0.085 });
+          this.tone({ start: 320, end: 1560, duration: 0.65, type: 'sine', volume: 0.06, delay: 0.04 });
+          this.noise({ duration: 0.55, volume: 0.045, filter: 'highpass', freq: 1800, delay: 0.08 });
+          break;
+        case 'boss_laser_fire':
+          if (!this.throttle('boss_laser_fire', 0.16)) return;
+          this.tone({ start: 210, end: 175, duration: 0.18, type: 'sawtooth', volume: 0.11 });
+          this.tone({ start: 880, end: 620, duration: 0.15, type: 'square', volume: 0.045 });
+          this.noise({ duration: 0.16, volume: 0.075, filter: 'bandpass', freq: 2200, q: 1.4 });
+          break;
+        case 'boss_shield_up':
+          this.tone({ start: 523, end: 659, duration: 0.28, type: 'sine', volume: 0.08 });
+          this.tone({ start: 784, end: 988, duration: 0.32, type: 'triangle', volume: 0.065, delay: 0.03 });
+          this.tone({ start: 1046, end: 1318, duration: 0.36, type: 'sine', volume: 0.055, delay: 0.06 });
+          this.noise({ duration: 0.22, volume: 0.035, filter: 'highpass', freq: 3000, delay: 0.02 });
+          break;
+        case 'boss_shield_break':
+          this.noise({ duration: 0.28, volume: 0.18, filter: 'highpass', freq: 2400, q: 0.9 });
+          this.tone({ start: 190, end: 52, duration: 0.26, type: 'sine', volume: 0.18 });
+          [2100, 1580, 1120, 740].forEach((f, i) => {
+            this.tone({ start: f, end: f * 0.72, duration: 0.11, type: 'triangle', volume: 0.075, delay: i * 0.035 });
+          });
+          break;
+        case 'boss_missile':
+          if (!this.throttle('boss_missile', 0.12)) return;
+          this.noise({ duration: 0.24, volume: 0.12, filter: 'bandpass', freq: 1100, q: 1.1 });
+          this.tone({ start: 220, end: 580, duration: 0.16, type: 'sawtooth', volume: 0.06 });
+          this.tone({ start: 140, end: 65, duration: 0.12, type: 'sine', volume: 0.11 });
           break;
         case 'enemy_shot':
           if (!this.throttle('enemy_shot', 0.06)) return;

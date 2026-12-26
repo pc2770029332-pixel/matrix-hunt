@@ -1,4 +1,4 @@
-import { ZONES, ROUTES } from './config.js';
+import { ARENA, ZONES, ROUTES } from './config.js';
 
 /**
  * 绘制 2D 小地图 / 全图。
@@ -12,10 +12,12 @@ export function drawMap(canvas, data, big = false) {
   const W = canvas.width;
   const pad = W * 0.045;
   const size = W - pad * 2;
-  const k = size / 130;
+  const worldHalf = ARENA.halfSize + 6;
+  const worldSpan = worldHalf * 2;
+  const k = size / worldSpan;
 
-  const tx = (x) => pad + (x + 65) * k;
-  const ty = (z) => pad + (z + 65) * k;
+  const tx = (x) => pad + (x + worldHalf) * k;
+  const ty = (z) => pad + (z + worldHalf) * k;
   const font = (px) => `600 ${Math.round(px)}px "Microsoft YaHei", "PingFang SC", sans-serif`;
 
   ctx.clearRect(0, 0, W, W);
@@ -29,12 +31,12 @@ export function drawMap(canvas, data, big = false) {
   // 20 格网格
   ctx.strokeStyle = 'rgba(87,199,255,0.10)';
   ctx.lineWidth = Math.max(1, W * 0.0015);
-  for (let v = -60; v <= 60; v += 20) {
+  for (let v = -ARENA.halfSize; v <= ARENA.halfSize; v += 20) {
     ctx.beginPath();
-    ctx.moveTo(tx(v), ty(-60));
-    ctx.lineTo(tx(v), ty(60));
-    ctx.moveTo(tx(-60), ty(v));
-    ctx.lineTo(tx(60), ty(v));
+    ctx.moveTo(tx(v), ty(-ARENA.halfSize));
+    ctx.lineTo(tx(v), ty(ARENA.halfSize));
+    ctx.moveTo(tx(-ARENA.halfSize), ty(v));
+    ctx.lineTo(tx(ARENA.halfSize), ty(v));
     ctx.stroke();
   }
 
@@ -56,7 +58,7 @@ export function drawMap(canvas, data, big = false) {
     ctx.globalAlpha = 1;
 
     const label = big ? zone.label : zone.short;
-    ctx.font = font(W * (big ? 0.024 : 0.033));
+    ctx.font = font(W * (big ? 0.024 : 0.042));
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = Math.max(2, W * 0.006);
@@ -95,7 +97,7 @@ export function drawMap(canvas, data, big = false) {
   // 补给箱（未开启）
   for (const c of data.crates) {
     if (c.opened) continue;
-    const s = Math.max(4, k * 1.6);
+    const s = big ? Math.max(4, k * 1.8) : Math.max(4.5, k * 2.2);
     ctx.fillStyle = c.airdrop ? '#ffd166' : '#7fe9ff';
     ctx.strokeStyle = 'rgba(3,10,18,0.9)';
     ctx.lineWidth = Math.max(1, W * 0.002);
@@ -108,7 +110,7 @@ export function drawMap(canvas, data, big = false) {
     for (const cage of data.spawners) {
       const cx = tx(cage.x);
       const cy = ty(cage.z);
-      const s = Math.max(5, k * 1.8);
+      const s = big ? Math.max(5, k * 2.0) : Math.max(5.5, k * 2.4);
       ctx.fillStyle = cage.area === 'elite' ? '#ff8a3d' : '#9d86ff';
       ctx.strokeStyle = 'rgba(3,10,18,0.9)';
       ctx.lineWidth = Math.max(1, W * 0.002);
@@ -135,7 +137,11 @@ export function drawMap(canvas, data, big = false) {
     if (!e.alive) continue;
     const cx = tx(e.pos.x);
     const cy = ty(e.pos.z);
-    const r = e.isBoss ? Math.max(4, k * 2.6) : e.elite ? Math.max(3, k * 1.8) : Math.max(2, k * 1.1);
+    const r = e.isBoss
+      ? Math.max(big ? 4.5 : 5.5, k * 3.0)
+      : e.elite
+        ? Math.max(big ? 3.5 : 4.2, k * 2.1)
+        : Math.max(big ? 2.2 : 3.0, k * 1.4);
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = e.isBoss ? '#ff5c6c' : e.elite ? '#ffd166' : '#ff8a8a';
@@ -150,7 +156,7 @@ export function drawMap(canvas, data, big = false) {
     const p = data.player;
     const cx = tx(p.pos.x);
     const cy = ty(p.pos.z);
-    const r = Math.max(5, k * 1.8);
+    const r = big ? Math.max(5, k * 2.0) : Math.max(6, k * 2.6);
     const fx = p.facing.x;
     const fz = p.facing.z;
     const px = -fz;
@@ -187,7 +193,7 @@ export function drawMap(canvas, data, big = false) {
   ctx.lineWidth = Math.max(2, W * 0.004);
   ctx.strokeRect(pad, pad, size, size);
 
-  ctx.font = font(W * 0.022);
+  ctx.font = font(W * (big ? 0.022 : 0.032));
   ctx.textAlign = 'right';
   ctx.textBaseline = 'top';
   ctx.fillStyle = 'rgba(190,225,245,0.85)';

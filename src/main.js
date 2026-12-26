@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import {
   STORY, EQUIPMENT, SPAWNS, ARENA, COMBAT, ECONOMY, WEAPONS, WEAPON_DEFAULTS, MELEE,
-  SPAWNER_RULES, KILL_FEEDBACK, EVALUATION, ENEMY_TYPES,
+  SPAWNER_RULES, KILL_FEEDBACK, EVALUATION, ENEMY_TYPES, ZONES,
 } from './config.js';
 import {
   clamp, dist2D, damageAfterDefense, resolveCircleCollisions, pointInColliders, disposeObject,
@@ -35,6 +35,8 @@ const dom = {
   clearMetaBtn: $('clear-meta-btn'),
   hud: $('hud'),
   hudStats: $('hud-stats'),
+  statsToggleBtn: $('stats-toggle-btn'),
+  hudStatsDetails: $('hud-stats-details'),
   levelChip: $('level-chip'),
   soundBtn: $('sound-btn'),
   hpFill: $('hp-fill'),
@@ -51,13 +53,22 @@ const dom = {
   equipArm: $('equip-arm'),
   equipChest: $('equip-chest'),
   equipLeg: $('equip-leg'),
+  minimapWrap: $('minimap-wrap'),
+  minimapToggleBtn: $('minimap-toggle-btn'),
   minimap: $('minimap'),
+  controlsHint: $('controls-hint'),
+  controlsToggleBtn: $('controls-toggle-btn'),
   bossBar: $('boss-bar'),
   bossName: $('boss-name'),
   bossPhase: $('boss-phase'),
   bossFill: $('boss-fill'),
+  bossShieldRow: $('boss-shield-row'),
+  bossShieldFill: $('boss-shield-fill'),
+  bossStatusBadge: $('boss-status-badge'),
   cameraModeLabel: $('camera-mode'),
   lockHint: $('lock-hint'),
+  sniperScope: $('sniper-scope'),
+  scopeChargeText: $('scope-charge-text'),
   weaponPrimary: $('weapon-primary'),
   weaponPrimaryName: $('weapon-primary-name'),
   weaponPrimaryAmmo: $('weapon-primary-ammo'),
@@ -131,22 +142,24 @@ const state = {
   respawnTimer: 0,
   victoryTimer: 0,
   nearBase: false,
-  cameraMode: 'shoulder', // 默认真·越肩 TPS；按 C 切换跟随俯视
+  cameraMode: 'shoulder', // 默认正后方 TPS；按 C 切换跟随俯视
   damageTaken: 0,
   combo: 0,
   comboTimer: 0,
   maxCombo: 0,
   bountyClaimed: new Set(),
   shopTab: 'gear',
+  statsExpanded: false,
+  minimapMinimized: false,
+  controlsMinimized: true,
 };
 
-// 真·第三人称越肩 TPS 相机与射击手感状态
+// 正后方第三人称 TPS 相机与分化开镜射击状态
 const tps = {
   yaw: Math.PI,          // Math.PI 朝北（-Z），鼠标右移 yaw 减小转向东（+X）
   pitch: -0.06,          // 负值俯看、正值仰看
-  shoulderSide: 1,       // +1 右肩，-1 左肩（V 键切换）
-  shoulderLerp: 1,
-  ads: false,            // 右键按住开镜拉近（经典 PC 射击）
+  ads: false,            // 右键按住开镜（仅步枪全息镜 / 磁轨高倍狙击镜支持）
+  adsMode: null,         // 'holo' | 'scope' | null
   adsBlend: 0,
   pointerLocked: false,
   recoilPitch: 0,
@@ -249,12 +262,13 @@ function setupScene() {
   sun.shadow.bias = -0.00045;
   sun.shadow.normalBias = 0.04;
   const sc = sun.shadow.camera;
-  sc.left = -66;
-  sc.right = 66;
-  sc.top = 66;
-  sc.bottom = -66;
+  const shadowExtent = ARENA.halfSize + 10;
+  sc.left = -shadowExtent;
+  sc.right = shadowExtent;
+  sc.top = shadowExtent;
+  sc.bottom = -shadowExtent;
   sc.near = 1;
-  sc.far = 210;
+  sc.far = 250;
   sc.updateProjectionMatrix();
   scene.add(sun);
 
@@ -300,6 +314,7 @@ function update(dt) {
       updateTpsRecoil(dt);
       updatePlayer(dt);
       updateEnemies(dt);
+      resolveEntitySeparations();
       updateSpawners(dt);
       updateProjectiles(dt);
       updatePickups(dt);
@@ -338,17 +353,25 @@ function updateTpsRecoil(dt) {
   tps.recoilSpread = Math.max(0, tps.recoilSpread - dt * (26 + tps.recoilSpread * 5.2));
 }
 
+function getActiveAdsConfig() {
+  if (!player || player.weapons.activeSlot === 'melee') return null;
+  const id = getActiveGunId();
+  const w = id ? WEAPONS[id] : null;
+  return w?.ads || null;
+}
+
 function isAdsActive() {
   return state.phase === 'playing'
     && !state.paused
     && state.cameraMode === 'shoulder'
     && tps.ads
+    && Boolean(getActiveAdsConfig())
     && player.alive
     && player.weapons.activeSlot !== 'melee'
     && player.reloadTimer <= 0;
 }
 
-/** 射线与敌人圆柱/包围球求交（极快，保证越肩 TPS 中心准星精准锁定目标） */
+/** 射线与敌人圆柱/包围球求交（极快，保证正后方 TPS 中心准星精准锁定目标） */
 function raycastEnemies(ray) {
   let closestT = Infinity;
   let hitEnemy = null;
@@ -401,13 +424,16 @@ function updateAimPoint() {
   const p = player;
   tps.aimingEnemy = false;
 
-  if (state.cameraMode === 'shoulder') {
+  const useCenterAim = state.cameraMode === 'shoulder' || tps.pointerLocked;
+  if (useCenterAim) {
     raycaster.setFromCamera(centerNdc, camera);
     const ray = raycaster.ray;
 
-    // 最小有效落点距离：保证在玩家身体前方，避免贴墙时子弹向后拐
-    const minDist = camera.position.distanceTo(tmpVec2.set(p.pos.x, 1.5, p.pos.z)) + 1.4;
-    let bestDist = 75;
+    // 最小有效落点距离：正后方 TPS 过滤身后，超广角下允许直接瞄准角色近身目标
+    const minDist = state.cameraMode === 'shoulder'
+      ? camera.position.distanceTo(tmpVec2.set(p.pos.x, 1.5, p.pos.z)) + 1.4
+      : 2.0;
+    let bestDist = 85;
     let bestPoint = ray.origin.clone().addScaledVector(ray.direction, bestDist);
 
     // 1. 检测敌人
@@ -448,7 +474,7 @@ function updateAimPoint() {
     // 角色朝向：优先对准瞄准点水平方向，近距离时对齐镜头前向
     const adx = aimPoint.x - p.pos.x;
     const adz = aimPoint.z - p.pos.z;
-    if (adx * adx + adz * adz > 4.0) {
+    if (adx * adx + adz * adz > 2.25) {
       p.facing.set(adx, 0, adz).normalize();
     } else {
       p.facing.set(Math.sin(tps.yaw), 0, Math.cos(tps.yaw)).normalize();
@@ -457,7 +483,7 @@ function updateAimPoint() {
     return;
   }
 
-  // 跟随俯视模式：经典鼠标地面射线瞄准
+  // 未锁鼠时的自由鼠标地面瞄准
   raycaster.setFromCamera(mouse.ndc, camera);
   const hit = raycaster.ray.intersectPlane(groundPlane, aimPoint);
   if (!hit) aimPoint.copy(p.pos).addScaledVector(p.facing, 10);
@@ -468,7 +494,7 @@ function updateAimPoint() {
   }
   p.group.rotation.y = Math.atan2(p.facing.x, p.facing.z);
 
-  // 俯视模式下悬停敌人也高亮准星
+  // 未锁鼠模式下悬停敌人也高亮准星
   for (const e of enemies) {
     if (!e.alive) continue;
     if (dist2D(aimPoint, e.pos) <= e.radius + 1.1) {
@@ -501,9 +527,15 @@ function updatePlayer(dt) {
 
   if (p.dashTime > 0) {
     p.dashTime -= dt;
-    p.pos.x += p.dashDir.x * p.dashSpeed * dt;
-    p.pos.z += p.dashDir.z * p.dashSpeed * dt;
-    resolveCircleCollisions(p.pos, COMBAT.playerRadius, world.colliders, ARENA.bounds);
+    // 分步解算高速冲刺，防止帧间隔偏大时穿进障碍或立柱
+    const dashSubSteps = 3;
+    const stepX = (p.dashDir.x * p.dashSpeed * dt) / dashSubSteps;
+    const stepZ = (p.dashDir.z * p.dashSpeed * dt) / dashSubSteps;
+    for (let s = 0; s < dashSubSteps; s += 1) {
+      p.pos.x += stepX;
+      p.pos.z += stepZ;
+      resolveCircleCollisions(p.pos, COMBAT.playerRadius, world.colliders, ARENA.bounds);
+    }
     if (p.dashTime <= 0) p.dashTime = 0;
 
     p.trailTimer -= dt;
@@ -587,21 +619,13 @@ function getMoveDir() {
     return { x: 0, z: 0, moving: false };
   }
 
-  let x = 0;
-  let z = 0;
-  if (state.cameraMode === 'shoulder') {
-    // TPS 模式：WASD 严格相对当前镜头水平朝向（与和平精英一致）
-    const fx = Math.sin(tps.yaw);
-    const fz = Math.cos(tps.yaw);
-    const rx = -fz;
-    const rz = fx;
-    x = fx * forwardInput + rx * rightInput;
-    z = fz * forwardInput + rz * rightInput;
-  } else {
-    // 俯视跟随模式：世界北/南/东/西移动
-    x = rightInput;
-    z = -forwardInput;
-  }
+  // 双视角统一相对当前镜头水平朝向（tps.yaw）移动，切换视角方向 100% 一致
+  const fx = Math.sin(tps.yaw);
+  const fz = Math.cos(tps.yaw);
+  const rx = -fz;
+  const rz = fx;
+  let x = fx * forwardInput + rx * rightInput;
+  let z = fz * forwardInput + rz * rightInput;
 
   const len = Math.hypot(x, z);
   if (len > 0) {
@@ -649,12 +673,13 @@ function weaponReloadTime(weaponId) {
   return Math.max(0.35, w.reloadTime * (1 - ECONOMY.weaponReloadPerLevel * (lvl - 1)));
 }
 
-function weaponDamage(weaponId, chargeRatio = 1) {
+function weaponDamage(weaponId, chargeRatio = 1, adsActive = false) {
   const w = WEAPONS[weaponId];
   const lvl = weaponLevel(weaponId);
   const levelMult = 1 + ECONOMY.weaponDamagePerLevel * (lvl - 1);
   const chargeMult = w.fireMode === 'charge' ? 0.6 + 0.4 * chargeRatio : 1;
-  return player.atk * w.damage * levelMult * chargeMult;
+  const adsMult = adsActive && w.ads?.damageMult ? w.ads.damageMult : 1;
+  return player.atk * w.damage * levelMult * chargeMult * adsMult;
 }
 
 function cancelCharge() {
@@ -690,7 +715,13 @@ function switchWeaponSlot(slot) {
   p.weapons.activeSlot = slot;
   cancelCharge();
   cancelReload();
-  if (slot === 'melee') tps.ads = false;
+  const nextAds = getActiveAdsConfig();
+  if (!nextAds) {
+    if (tps.ads) audio.play(tps.adsMode === 'scope' ? 'scope_out' : 'ads_out');
+    tps.ads = false;
+  } else if (tps.ads) {
+    tps.adsMode = nextAds.mode;
+  }
   p.fireCooldown = Math.max(p.fireCooldown, 0.12);
   p.setWeaponVisual();
   audio.play('weapon_switch');
@@ -717,6 +748,9 @@ function equipWeapon(id) {
   if (p.weapons.activeSlot === slot) {
     cancelCharge();
     cancelReload();
+    if (!getActiveAdsConfig()) {
+      tps.ads = false;
+    }
     p.fireCooldown = Math.max(p.fireCooldown, 0.15);
   }
   p.setWeaponVisual();
@@ -779,15 +813,16 @@ function tryFireGun(weaponId, chargeRatio = 1) {
     return false;
   }
 
-  const atkValue = weaponDamage(weaponId, chargeRatio);
+  const adsNow = isAdsActive();
+  const adsCfg = adsNow ? w.ads : null;
+  const atkValue = weaponDamage(weaponId, chargeRatio, adsNow);
   const pellets = w.pellets || 1;
   const spread = w.spread || 0;
-  const adsNow = isAdsActive();
 
   // 精确从当前武器枪口发射
   p.getMuzzleWorldPos(muzzlePos);
   let baseDir;
-  if (state.cameraMode === 'shoulder') {
+  if (state.cameraMode === 'shoulder' || tps.pointerLocked) {
     baseDir = aimPoint.clone().sub(muzzlePos);
     if (baseDir.lengthSq() < 0.01) baseDir.copy(p.facing).setY(0);
     baseDir.normalize();
@@ -805,11 +840,14 @@ function tryFireGun(weaponId, chargeRatio = 1) {
         dir.y += (Math.random() - 0.5) * 0.045;
       }
       dir.normalize();
-    } else if (state.cameraMode === 'shoulder' && !adsNow && weaponId === 'pulse') {
-      // 腰射极轻微自然散布，开镜绝对精准
-      dir.applyAxisAngle(yAxis, (Math.random() - 0.5) * 0.018);
-      dir.y += (Math.random() - 0.5) * 0.012;
-      dir.normalize();
+    } else if (state.cameraMode === 'shoulder' && weaponId === 'pulse') {
+      // 腰射极轻微自然散布，全息开镜绝对零散布
+      const spreadMult = adsCfg && typeof adsCfg.spreadMult === 'number' ? adsCfg.spreadMult : 1;
+      if (spreadMult > 0) {
+        dir.applyAxisAngle(yAxis, (Math.random() - 0.5) * 0.018 * spreadMult);
+        dir.y += (Math.random() - 0.5) * 0.012 * spreadMult;
+        dir.normalize();
+      }
     }
 
     const mesh = createProjectileMesh(
@@ -839,15 +877,17 @@ function tryFireGun(weaponId, chargeRatio = 1) {
       speed: w.speed,
       slow: w.slow || 0,
       slowDuration: w.slowDuration || 0,
+      shieldMult: w.shieldMult || 1,
       weaponId,
     });
   }
 
   p.weapons.ammo[weaponId] = ammo - 1;
-  p.fireCooldown = w.cooldown;
+  const fireRateMult = adsCfg?.fireRateMult || 1;
+  p.fireCooldown = w.cooldown / fireRateMult;
 
   // 角色枪械后坐力动画 + TPS 镜头后坐力 + 准星扩散 + 武器专属枪口特效
-  const recoilMult = adsNow ? 0.65 : 1.0;
+  const recoilMult = adsCfg?.recoilMult ?? (adsNow ? 0.65 : 1.0);
   if (weaponId === 'rail') {
     p.triggerRecoil(1.45);
     tps.recoilPitch = Math.min(0.14, tps.recoilPitch + (0.042 + chargeRatio * 0.032) * recoilMult);
@@ -911,8 +951,9 @@ function updateWeapons(dt) {
         startReload();
         return;
       }
+      const chargeSpeedMult = isAdsActive() && w.ads?.chargeSpeedMult ? w.ads.chargeSpeedMult : 1;
       p.charging = true;
-      p.chargeTime = Math.min(w.chargeTime, p.chargeTime + dt);
+      p.chargeTime = Math.min(w.chargeTime, p.chargeTime + dt * chargeSpeedMult);
     } else if (p.charging) {
       const ratio = clamp(p.chargeTime / w.chargeTime, 0, 1);
       p.charging = false;
@@ -951,7 +992,7 @@ function tryPunch() {
     if (d > range + e.radius) continue;
     const dot = (dx * baseDir.x + dz * baseDir.z) / d;
     if (dot < MELEE.arcDot) continue;
-    damageEnemy(e, damageAfterDefense(atk, e.def), '拳击');
+    damageEnemy(e, damageAfterDefense(atk, e.def), '拳击', MELEE.shieldMult || 2.0);
     if (e.alive && !e.isBoss) {
       e.pos.x += (dx / d) * combo.knockback;
       e.pos.z += (dz / d) * combo.knockback;
@@ -987,7 +1028,7 @@ function tryUltimate() {
   p.ultimateCooldown = COMBAT.ultimateCooldown;
   const startPos = new THREE.Vector3(p.pos.x + p.facing.x * 1.1, 1.85, p.pos.z + p.facing.z * 1.1);
   let dir;
-  if (state.cameraMode === 'shoulder') {
+  if (state.cameraMode === 'shoulder' || tps.pointerLocked) {
     dir = aimPoint.clone().sub(startPos);
     if (dir.lengthSq() < 0.01) dir.copy(p.facing).setY(0);
     dir.normalize();
@@ -1052,7 +1093,7 @@ function updateEnemies(dt) {
     } else if (!e.aggro) {
       if (player.alive && d < e.aggroRange) e.aggro = true;
     } else if (player.alive) {
-      if (d > 58) {
+      if (d > 76) {
         e.aggro = false;
       } else {
         e.attackTimer -= dt;
@@ -1139,6 +1180,10 @@ function updateEnemies(dt) {
       phase: e.phase || 1,
       hitFlash: e.hitFlash,
       time: state.time,
+      shieldFrac: e.isBoss && e.maxShield > 0 ? clamp(e.shield / e.maxShield, 0, 1) : 0,
+      stunned: Boolean(e.isBoss && e.stunTimer > 0),
+      charging: Boolean(e.isBoss && e.action === 'charging'),
+      lasering: Boolean(e.isBoss && e.action === 'lasering'),
     });
   }
 }
@@ -1150,12 +1195,292 @@ function moveEnemyDir(e, dx, dz, distance) {
   e.pos.y = 0;
 }
 
+/**
+ * 实体间防穿模刚体分离（敌人之间、玩家与敌人之间），
+ * 解决近战怪堆叠成一团以及贴身钻进玩家/Boss 身体内部的问题。
+ */
+function resolveEntitySeparations() {
+  const aliveEnemies = enemies.filter((e) => e.alive);
+  const n = aliveEnemies.length;
+
+  // 1. 敌人之间分离（2 轮迭代）
+  for (let iter = 0; iter < 2; iter += 1) {
+    for (let i = 0; i < n; i += 1) {
+      const a = aliveEnemies[i];
+      for (let j = i + 1; j < n; j += 1) {
+        const b = aliveEnemies[j];
+        const minDist = a.radius + b.radius;
+        let dx = b.pos.x - a.pos.x;
+        let dz = b.pos.z - a.pos.z;
+        let d2 = dx * dx + dz * dz;
+        if (d2 >= minDist * minDist) continue;
+
+        let d = Math.sqrt(d2);
+        if (d < 1e-4) {
+          dx = 1;
+          dz = 0;
+          d = 1;
+        }
+        const overlap = minDist - d;
+        const invMa = a.isBoss ? 0.02 : a.elite ? 0.45 : 1.0;
+        const invMb = b.isBoss ? 0.02 : b.elite ? 0.45 : 1.0;
+        const invSum = invMa + invMb;
+        const nx = dx / d;
+        const nz = dz / d;
+
+        a.pos.x -= nx * overlap * (invMa / invSum);
+        a.pos.z -= nz * overlap * (invMa / invSum);
+        b.pos.x += nx * overlap * (invMb / invSum);
+        b.pos.z += nz * overlap * (invMb / invSum);
+
+        resolveCircleCollisions(a.pos, a.radius, world.colliders, world.bounds);
+        resolveCircleCollisions(b.pos, b.radius, world.colliders, world.bounds);
+        if (a.isBoss) {
+          a.pos.x = clamp(a.pos.x, world.bossArena.minX, world.bossArena.maxX);
+          a.pos.z = clamp(a.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
+        }
+        if (b.isBoss) {
+          b.pos.x = clamp(b.pos.x, world.bossArena.minX, world.bossArena.maxX);
+          b.pos.z = clamp(b.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
+        }
+      }
+    }
+  }
+
+  // 2. 玩家与敌人分离（避免近战贴脸或 Boss 贴身穿模）
+  if (!player.alive) return;
+  for (let i = 0; i < n; i += 1) {
+    const e = aliveEnemies[i];
+    const slip = player.dashTime > 0 && !e.isBoss ? 0.65 : 1.0;
+    const minDist = (COMBAT.playerRadius + e.radius) * slip;
+    let dx = player.pos.x - e.pos.x;
+    let dz = player.pos.z - e.pos.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= minDist * minDist) continue;
+
+    let d = Math.sqrt(d2);
+    if (d < 1e-4) {
+      dx = 0;
+      dz = 1;
+      d = 1;
+    }
+    const overlap = minDist - d;
+    const nx = dx / d;
+    const nz = dz / d;
+    const playerShare = e.isBoss ? 0.92 : e.elite ? 0.62 : 0.45;
+    const enemyShare = 1 - playerShare;
+
+    player.pos.x += nx * overlap * playerShare;
+    player.pos.z += nz * overlap * playerShare;
+    e.pos.x -= nx * overlap * enemyShare;
+    e.pos.z -= nz * overlap * enemyShare;
+
+    resolveCircleCollisions(player.pos, COMBAT.playerRadius, world.colliders, ARENA.bounds);
+    resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
+    if (e.isBoss) {
+      e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
+      e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
+    }
+  }
+}
+
+function initBossRuntime(e) {
+  e.shield = 0;
+  e.maxShield = 0;
+  e.shieldCooldown = 14;
+  e.phaseInvuln = 0;
+  e.stunTimer = 0;
+  e.action = 'idle'; // idle | charge_windup | charging | laser_windup | lasering
+  e.actionTimer = 0;
+  e.chargeDir = new THREE.Vector3(0, 0, 1);
+  e.chargeHitPlayer = false;
+  e.chargeTrailTimer = 0;
+  e.chargeCooldown = 6.5;
+  e.barrageCooldown = 8.0;
+  e.laserCooldown = 10.5;
+  e.doubleWaveTimer = 0;
+  e.doubleWaveCount = 0;
+  e.doubleWaveSpread = 0;
+  e.spiralAngle = 0;
+  e.laserAngle = 0;
+  e.laserDirSign = 1;
+  e.laserTick = 0;
+  e.strafeSign = 1;
+  e.strafeFlipTimer = 2.2;
+  e.telegraphStrip = null;
+  e.laserMesh = null;
+  e.laserCoreMesh = null;
+}
+
+function clearBossVisuals(e) {
+  if (!e) return;
+  for (const key of ['telegraphStrip', 'laserMesh', 'laserCoreMesh']) {
+    if (e[key]) {
+      scene.remove(e[key]);
+      disposeObject(e[key]);
+      e[key] = null;
+    }
+  }
+}
+
+function updateBossChargeStrip(e) {
+  const len = 18;
+  const width = 3.6;
+  if (!e.telegraphStrip) {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xff3b52,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    });
+    e.telegraphStrip = new THREE.Mesh(new THREE.BoxGeometry(width, 0.05, len), mat);
+    scene.add(e.telegraphStrip);
+  }
+  e.telegraphStrip.position.set(
+    e.pos.x + e.chargeDir.x * (len * 0.5),
+    0.16,
+    e.pos.z + e.chargeDir.z * (len * 0.5),
+  );
+  e.telegraphStrip.rotation.y = Math.atan2(e.chargeDir.x, e.chargeDir.z);
+  e.telegraphStrip.material.opacity = 0.28 + 0.24 * Math.sin(state.time * 28);
+}
+
+function computeBossLaserLen(corePos, angle, maxRange) {
+  const dirX = Math.sin(angle);
+  const dirZ = Math.cos(angle);
+  if (world.shootableObstacles && world.shootableObstacles.length > 0) {
+    camRaycaster.set(
+      tmpVec2.set(corePos.x, 1.8, corePos.z),
+      tmpVec3.set(dirX, 0, dirZ),
+    );
+    camRaycaster.far = maxRange;
+    const hits = camRaycaster.intersectObjects(world.shootableObstacles, false);
+    if (hits.length > 0 && hits[0].distance < maxRange) {
+      return Math.max(0.5, hits[0].distance);
+    }
+  }
+  return maxRange;
+}
+
+function updateBossLaserVisual(e, corePos, angle, beamLen, isWarning) {
+  const dirX = Math.sin(angle);
+  const dirZ = Math.cos(angle);
+  const dirVec = tmpVec2.set(dirX, 0, dirZ);
+  const midX = corePos.x + dirX * (beamLen * 0.5);
+  const midY = 2.15;
+  const midZ = corePos.z + dirZ * (beamLen * 0.5);
+
+  if (isWarning) {
+    if (!e.laserMesh) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xff526e,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+      });
+      e.laserMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 1, 8), mat);
+      scene.add(e.laserMesh);
+    }
+    e.laserMesh.scale.set(1, Math.max(0.2, beamLen), 1);
+    e.laserMesh.position.set(midX, midY, midZ);
+    e.laserMesh.quaternion.setFromUnitVectors(yAxis, dirVec);
+    e.laserMesh.material.opacity = 0.52 + 0.4 * Math.sin(state.time * 32);
+    return;
+  }
+
+  if (!e.laserMesh) {
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xff3b5c,
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    e.laserMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 1, 12), outerMat);
+    scene.add(e.laserMesh);
+  }
+  if (!e.laserCoreMesh) {
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xfff0f5,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    e.laserCoreMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.16, 1, 10), coreMat);
+    scene.add(e.laserCoreMesh);
+  }
+  const pulse = 0.9 + 0.18 * Math.sin(state.time * 42);
+  e.laserMesh.scale.set(pulse, Math.max(0.2, beamLen), pulse);
+  e.laserMesh.position.set(midX, midY, midZ);
+  e.laserMesh.quaternion.setFromUnitVectors(yAxis, dirVec);
+
+  e.laserCoreMesh.scale.set(1, Math.max(0.2, beamLen), 1);
+  e.laserCoreMesh.position.set(midX, midY, midZ);
+  e.laserCoreMesh.quaternion.setFromUnitVectors(yAxis, dirVec);
+}
+
+function scheduleBossBarrage(e) {
+  const count = e.phase >= 3 ? 5 : 3;
+  audio.play('boss_missile');
+  showToast(`${e.name} 发射背部导弹齐射！保持移动躲避落点！`, 1500);
+  for (let i = 0; i < count; i += 1) {
+    effects.push({
+      type: 'delayed_barrage',
+      bossRef: e,
+      t: 0,
+      delay: i * 0.28,
+      index: i,
+    });
+  }
+}
+
+function startBossCharge(e, dx, dz, d) {
+  const cfg = ENEMY_TYPES.boss;
+  clearBossVisuals(e);
+  e.action = 'charge_windup';
+  e.actionTimer = cfg.chargeWindup || 0.75;
+  e.chargeCooldown = cfg.chargeCooldown || 9.5;
+  e.chargeDir.set(dx / d, 0, dz / d).normalize();
+  e.group.rotation.y = Math.atan2(e.chargeDir.x, e.chargeDir.z);
+  updateBossChargeStrip(e);
+  showToast(`${e.name} 锁定推进路线！准备侧闪或引诱撞柱！`, 1300);
+}
+
+function startBossLaser(e, dx, dz) {
+  const cfg = ENEMY_TYPES.boss;
+  clearBossVisuals(e);
+  e.action = 'laser_windup';
+  e.actionTimer = cfg.laserWindup || 1.0;
+  e.laserCooldown = cfg.laserCooldown || 12.5;
+  e.laserDirSign = Math.random() < 0.5 ? 1 : -1;
+  const sweep = cfg.laserSweepAngle || 1.35;
+  e.laserAngle = Math.atan2(dx, dz) - e.laserDirSign * (sweep * 0.45);
+  e.group.rotation.y = e.laserAngle;
+  audio.play('boss_laser_charge');
+  showToast(`${e.name} 蓄能矩阵激光横扫！快躲到立柱掩体后！`, 1600);
+}
+
 function updateBoss(e, dt, d, dx, dz, slow = 1) {
+  const cfg = ENEMY_TYPES.boss;
+  e.phaseInvuln = Math.max(0, (e.phaseInvuln || 0) - dt);
+  e.stunTimer = Math.max(0, (e.stunTimer || 0) - dt);
   e.attackTimer -= dt;
   e.burstTimer -= dt;
+  e.chargeCooldown -= dt;
+  e.barrageCooldown -= dt;
+  e.laserCooldown -= dt;
+  if (e.shield <= 0 && e.phase >= 2) {
+    e.shieldCooldown -= dt;
+  }
 
   const inArena = player.alive && player.pos.z < world.bossZoneMinZ;
   if (!inArena) {
+    clearBossVisuals(e);
+    e.action = 'idle';
+    e.actionTimer = 0;
+    e.stunTimer = 0;
+    e.doubleWaveTimer = 0;
+    e.shield = 0;
+    e.maxShield = 0;
     if (e.hp < e.maxHp) {
       e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.02 * dt);
     }
@@ -1174,32 +1499,284 @@ function updateBoss(e, dt, d, dx, dz, slow = 1) {
 
   e.active = true;
 
+  // 阶段转换（65% -> P2, 30% -> P3）
   const frac = e.hp / e.maxHp;
-  const newPhase = frac < 0.3 ? 3 : frac < 0.6 ? 2 : 1;
+  const newPhase = frac < 0.30 ? 3 : frac < 0.65 ? 2 : 1;
   if (newPhase > e.phase) {
     e.phase = newPhase;
     onBossPhase(e);
   }
 
+  // 过载瘫痪状态：无法移动或攻击，玩家可尽情输出（+35% 易伤）
+  if (e.stunTimer > 0) {
+    if (e.telegraphStrip || e.laserMesh || e.laserCoreMesh) clearBossVisuals(e);
+    return;
+  }
+
+  // 2/3 阶段周期性重新激活矩阵力场护盾
+  if (e.phase >= 2 && e.shield <= 0 && e.shieldCooldown <= 0 && e.action === 'idle') {
+    const sh = (cfg.shieldHp && cfg.shieldHp[e.phase - 1]) || (e.phase >= 3 ? 720 : 520);
+    e.shield = sh;
+    e.maxShield = sh;
+    e.shieldCooldown = cfg.shieldCooldown || 22;
+    audio.play('boss_shield_up');
+    spawnRing(e.pos, 0x7fe9ff, 5.5, 0.55);
+    showToast(`${e.name} 重新激活矩阵力场护盾！`, 1800);
+  }
+
+  // 交错二段散射弹幕
+  if (e.doubleWaveTimer > 0) {
+    e.doubleWaveTimer -= dt;
+    if (e.doubleWaveTimer <= 0 && e.action === 'idle') {
+      fireEnemySpread(e, e.doubleWaveCount, e.doubleWaveSpread, e.doubleWaveSpread * 0.5);
+    }
+  }
+
+  // 1. 冲锋蓄力（前 0.25s 追踪，后 0.5s 锁定方向供玩家读招躲避）
+  if (e.action === 'charge_windup') {
+    const windup = cfg.chargeWindup || 0.75;
+    e.actionTimer -= dt;
+    if (e.actionTimer > windup - 0.25) {
+      e.chargeDir.set(dx / d, 0, dz / d).normalize();
+      e.group.rotation.y = Math.atan2(e.chargeDir.x, e.chargeDir.z);
+    }
+    updateBossChargeStrip(e);
+    if (e.actionTimer <= 0) {
+      clearBossVisuals(e);
+      e.action = 'charging';
+      e.actionTimer = cfg.chargeDuration || 0.75;
+      e.chargeHitPlayer = false;
+      e.chargeTrailTimer = 0;
+      e.triggerAttackAnim();
+      audio.play('boss_charge');
+      showToast('高健启动推进器冲锋！引诱撞柱可破防！', 1400);
+    }
+    return;
+  }
+
+  // 2. 推进器高速冲锋 + 撞柱破防反制机制（分步移动避免穿柱/穿墙）
+  if (e.action === 'charging') {
+    e.actionTimer -= dt;
+    const totalStep = (cfg.chargeSpeed || 24) * slow * dt;
+    const subSteps = 3;
+    const subStep = totalStep / subSteps;
+    let crashedPillar = null;
+
+    for (let s = 0; s < subSteps; s += 1) {
+      e.pos.x += e.chargeDir.x * subStep;
+      e.pos.z += e.chargeDir.z * subStep;
+      e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
+      e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
+
+      if (!crashedPillar && world.bossPillarColliders && world.bossPillarColliders.length > 0) {
+        const checkR = e.radius + 0.28;
+        for (const box of world.bossPillarColliders) {
+          const cx = clamp(e.pos.x, box.minX, box.maxX);
+          const cz = clamp(e.pos.z, box.minZ, box.maxZ);
+          const pdx = e.pos.x - cx;
+          const pdz = e.pos.z - cz;
+          if (pdx * pdx + pdz * pdz < checkR * checkR) {
+            crashedPillar = box;
+            break;
+          }
+        }
+      }
+
+      resolveCircleCollisions(e.pos, e.radius, world.colliders, world.bounds);
+      e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
+      e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
+      e.pos.y = 0;
+      if (crashedPillar) break;
+    }
+
+    if (crashedPillar) {
+      clearBossVisuals(e);
+      e.action = 'idle';
+      e.actionTimer = 0;
+      e.stunTimer = cfg.stunDuration || 2.2;
+      e.attackTimer = Math.max(e.attackTimer, 1.0);
+      spawnRing(e.pos, 0xff9248, 6.2, 0.65);
+      spawnHitParticles(new THREE.Vector3(crashedPillar.x, 2.2, crashedPillar.z), 0xffa63d, 22);
+      state.shake = Math.max(state.shake, 0.5);
+      audio.play('boss_stun');
+      showToast('高健撞上高压立柱！陷入过载眩晕 2.2 秒（易伤 +35%）！', 2200);
+      return;
+    }
+
+    e.chargeTrailTimer -= dt;
+    if (e.chargeTrailTimer <= 0) {
+      e.chargeTrailTimer = 0.12;
+      spawnRing(e.pos, 0xff6b3d, 2.8, 0.3);
+    }
+
+    if (!e.chargeHitPlayer && player.alive && dist2D(e.pos, player.pos) < e.radius + COMBAT.playerRadius + 0.6) {
+      e.chargeHitPlayer = true;
+      if (player.invuln <= 0) {
+        damagePlayer(damageAfterDefense(e.atk * 1.25, player.def), e.name);
+      }
+      const kx = player.pos.x - e.pos.x;
+      const kz = player.pos.z - e.pos.z;
+      const kd = Math.hypot(kx, kz) || 1;
+      player.pos.x += (kx / kd) * 3.4;
+      player.pos.z += (kz / kd) * 3.4;
+      resolveCircleCollisions(player.pos, COMBAT.playerRadius, world.colliders, ARENA.bounds);
+      spawnRing(player.pos, 0xff4d6d, 2.8, 0.35);
+      state.shake = Math.max(state.shake, 0.42);
+    }
+
+    if (e.actionTimer <= 0) {
+      e.action = 'idle';
+      e.actionTimer = 0;
+      e.attackTimer = Math.max(e.attackTimer, 0.85);
+    }
+    return;
+  }
+
+  // 3. 激光横扫蓄力预警
+  if (e.action === 'laser_windup') {
+    e.actionTimer -= dt;
+    e.group.rotation.y = e.laserAngle;
+    const corePos = e.getCoreWorldPos
+      ? e.getCoreWorldPos(tmpVec)
+      : tmpVec.set(e.pos.x, 3.0, e.pos.z);
+    const beamLen = computeBossLaserLen(corePos, e.laserAngle, cfg.laserRange || 36);
+    updateBossLaserVisual(e, corePos, e.laserAngle, beamLen, true);
+
+    if (e.actionTimer <= 0) {
+      clearBossVisuals(e);
+      e.action = 'lasering';
+      e.actionTimer = cfg.laserDuration || 1.6;
+      e.laserTick = 0;
+      audio.play('boss_laser_fire');
+      state.shake = Math.max(state.shake, 0.28);
+    }
+    return;
+  }
+
+  // 4. 矩阵激光横扫（立柱/掩体可实心遮挡）
+  if (e.action === 'lasering') {
+    const dur = cfg.laserDuration || 1.6;
+    const sweep = cfg.laserSweepAngle || 1.35;
+    e.actionTimer -= dt;
+    e.laserAngle += e.laserDirSign * (sweep / dur) * dt;
+    e.group.rotation.y = e.laserAngle;
+
+    const corePos = e.getCoreWorldPos
+      ? e.getCoreWorldPos(tmpVec)
+      : tmpVec.set(e.pos.x, 3.0, e.pos.z);
+    const beamLen = computeBossLaserLen(corePos, e.laserAngle, cfg.laserRange || 36);
+    updateBossLaserVisual(e, corePos, e.laserAngle, beamLen, false);
+
+    e.laserTick -= dt;
+    if (e.laserTick <= 0) {
+      e.laserTick = 0.22;
+      const dirX = Math.sin(e.laserAngle);
+      const dirZ = Math.cos(e.laserAngle);
+      const px = player.pos.x - corePos.x;
+      const pz = player.pos.z - corePos.z;
+      const proj = px * dirX + pz * dirZ;
+      const perp = Math.abs(px * (-dirZ) + pz * dirX);
+      if (player.alive && player.invuln <= 0 && proj >= 0.5 && proj <= beamLen + 0.4 && perp < 1.15) {
+        damagePlayer(damageAfterDefense(e.atk * 0.55, player.def), e.name);
+        spawnHitParticles(new THREE.Vector3(player.pos.x, 1.5, player.pos.z), 0xff5c7c, 8);
+      }
+    }
+
+    if (e.actionTimer <= 0) {
+      clearBossVisuals(e);
+      e.action = 'idle';
+      e.actionTimer = 0;
+      e.attackTimer = Math.max(e.attackTimer, 0.8);
+    }
+    return;
+  }
+
+  // 5. 高机动常规游走 + 技能优先级调度
   e.group.rotation.y = Math.atan2(dx, dz);
-  if (d > 11) moveEnemyDir(e, dx / d, dz / d, e.speed * (1 + 0.15 * (e.phase - 1)) * slow * dt);
-  else if (d < 5) moveEnemyDir(e, -dx / d, -dz / d, e.speed * 0.7 * slow * dt);
+  const phaseMult = (cfg.phaseSpeedMult && cfg.phaseSpeedMult[e.phase - 1]) || 1;
+  const sp = e.speed * phaseMult * slow;
+  const ux = dx / d;
+  const uz = dz / d;
+  const sx = -uz * e.strafeSign;
+  const sz = ux * e.strafeSign;
+
+  e.strafeFlipTimer -= dt;
+  if (e.strafeFlipTimer <= 0) {
+    e.strafeFlipTimer = 1.8 + Math.random() * 1.4;
+    e.strafeSign *= -1;
+  }
+
+  let mx = 0;
+  let mz = 0;
+  if (d > 14) {
+    mx = ux * 0.88 + sx * 0.35;
+    mz = uz * 0.88 + sz * 0.35;
+  } else if (d < 7) {
+    mx = -ux * 0.52 + sx * 0.78;
+    mz = -uz * 0.52 + sz * 0.78;
+  } else {
+    mx = ux * 0.14 + sx * 0.92;
+    mz = uz * 0.14 + sz * 0.92;
+  }
+  const mLen = Math.hypot(mx, mz) || 1;
+  moveEnemyDir(e, mx / mLen, mz / mLen, sp * dt);
   e.pos.x = clamp(e.pos.x, world.bossArena.minX, world.bossArena.maxX);
   e.pos.z = clamp(e.pos.z, world.bossArena.minZ, world.bossArena.maxZ);
   e.pos.y = 0;
 
+  // 优先级 1：P2/P3 矩阵激光横扫
+  if (e.phase >= 2 && e.laserCooldown <= 0 && d > 7 && d < 32) {
+    startBossLaser(e, dx, dz);
+    return;
+  }
+  // 优先级 2：全阶段推进器冲锋（可引诱撞柱破防）
+  if (e.chargeCooldown <= 0 && d > 8 && d < 28) {
+    startBossCharge(e, dx, dz, d);
+    return;
+  }
+  // 优先级 3：P2/P3 背部导弹齐射
+  if (e.phase >= 2 && e.barrageCooldown <= 0) {
+    e.barrageCooldown = cfg.barrageCooldown || 10.0;
+    e.attackTimer = Math.max(e.attackTimer, 1.0);
+    e.triggerAttackAnim();
+    scheduleBossBarrage(e);
+    return;
+  }
+  // 优先级 4：P2 环形弹幕 / P3 双螺旋旋转弹幕
+  if (e.phase >= 2 && e.burstTimer <= 0) {
+    e.burstTimer = e.phase >= 3 ? 6.5 : 7.5;
+    e.triggerAttackAnim();
+    if (e.phase === 2) {
+      fireEnemyRadial(e, 12);
+      showToast(`${e.name} 释放环形弹幕！`, 1200);
+    } else {
+      e.spiralAngle += 0.35;
+      fireEnemyRadial(e, 10, e.spiralAngle);
+      effects.push({
+        type: 'delayed_spiral',
+        bossRef: e,
+        t: 0,
+        delay: 0.32,
+        count: 10,
+        angleOffset: e.spiralAngle + Math.PI / 10,
+      });
+      showToast(`${e.name} 释放双螺旋旋转弹幕！`, 1300);
+    }
+    return;
+  }
+  // 优先级 5：常规近距重砸 / 远程快速扇形（P2/P3 附带交错二段连射）
   if (e.attackTimer <= 0) {
     const rate = 1 + 0.15 * (e.phase - 1);
-    if (d < 8.5) {
+    if (d < 9.5) {
       e.attackTimer = e.attackCooldown / rate;
       e.triggerAttackAnim();
       const tx = e.pos.x;
       const tz = e.pos.z;
-      telegraphCircle(tx, tz, 5.5, 0.9, () => {
-        if (e.alive && player.alive && dist2D(player.pos, { x: tx, z: tz }) < 5.5 + 0.5) {
+      telegraphCircle(tx, tz, 6.0, 0.85, () => {
+        if (e.alive && player.alive && dist2D(player.pos, { x: tx, z: tz }) < 6.0 + 0.5) {
           damagePlayer(damageAfterDefense(e.atk * 1.3, player.def), e.name);
         }
-        spawnRing({ x: tx, z: tz }, 0xff5c6c, 5.5, 0.45);
+        spawnRing({ x: tx, z: tz }, 0xff5c6c, 6.0, 0.45);
         state.shake = Math.max(state.shake, 0.4);
         audio.play('boss_slam');
         spawnHitParticles(new THREE.Vector3(tx, 0.6, tz), 0xff8a3d, 14);
@@ -1207,32 +1784,47 @@ function updateBoss(e, dt, d, dx, dz, slow = 1) {
     } else {
       e.attackTimer = (e.attackCooldown * 0.9) / rate;
       e.triggerAttackAnim();
-      fireEnemySpread(e, 3 + (e.phase - 1) * 2, 0.22);
+      const count = 3 + (e.phase - 1) * 2;
+      fireEnemySpread(e, count, 0.22);
+      if (e.phase >= 2) {
+        e.doubleWaveTimer = 0.35;
+        e.doubleWaveCount = count;
+        e.doubleWaveSpread = 0.22;
+      }
     }
-  }
-
-  if (e.phase >= 2 && e.burstTimer <= 0) {
-    e.burstTimer = 7.0;
-    e.triggerAttackAnim();
-    fireEnemyRadial(e, 10 + (e.phase - 2) * 4);
-    showToast(`${e.name} 释放环形弹幕！`, 1200);
   }
 }
 
 function onBossPhase(e) {
-  showToast(`${e.name} 进入第 ${e.phase} 阶段！`, 1600);
+  const cfg = ENEMY_TYPES.boss;
+  clearBossVisuals(e);
+  e.action = 'idle';
+  e.actionTimer = 0;
+  e.stunTimer = 0;
+  e.phaseInvuln = 1.2;
+  const sh = (cfg.shieldHp && cfg.shieldHp[e.phase - 1]) || (e.phase >= 3 ? 720 : 520);
+  e.shield = sh;
+  e.maxShield = sh;
+  e.shieldCooldown = cfg.shieldCooldown || 22;
+  e.burstTimer = 6.0;
+  e.chargeCooldown = Math.max(e.chargeCooldown, 3.0);
+  e.laserCooldown = Math.max(e.laserCooldown, 4.5);
+
+  showToast(`${e.name} 进入第 ${e.phase} 阶段，展开矩阵力场护盾！（磁轨炮/龙息弹/拳击 2×破盾）`, 2600);
   state.shake = Math.max(state.shake, 0.5);
   audio.play('boss_phase');
-  spawnRing(e.pos, 0xff7a2f, 6, 0.6);
+  audio.play('boss_shield_up');
+  spawnRing(e.pos, 0xff7a2f, 6.5, 0.6);
+  spawnRing(e.pos, 0x7fe9ff, 5.2, 0.55);
   fireEnemyRadial(e, e.phase === 3 ? 14 : 10);
-  e.burstTimer = 6.0;
 }
 
 function spawnEnemyProjectileDir(e, dirx, dirz, factor) {
   const mesh = createProjectileMesh(scene, 0xff465c, e.isBoss ? 0.5 : 0.4, false, null);
   const start = e.getMuzzleWorldPos ? e.getMuzzleWorldPos(tmpVec2) : tmpVec2.set(e.pos.x + dirx * 1.4, e.isBoss ? 2.6 : 1.6, e.pos.z + dirz * 1.4);
   mesh.position.set(start.x, e.isBoss ? 2.3 : 1.5, start.z);
-  const vel = new THREE.Vector3(dirx, 0, dirz).multiplyScalar(e.isBoss ? 16 : 15);
+  const speed = e.isBoss ? (ENEMY_TYPES.boss.projectileSpeed || 22) : 15;
+  const vel = new THREE.Vector3(dirx, 0, dirz).multiplyScalar(speed);
   mesh.lookAt(tmpVec3.copy(mesh.position).add(vel));
   projectiles.push({
     mesh,
@@ -1248,19 +1840,19 @@ function spawnEnemyProjectileDir(e, dirx, dirz, factor) {
   audio.play('enemy_shot');
 }
 
-function fireEnemySpread(e, count, spread) {
+function fireEnemySpread(e, count, spread, angleOffset = 0) {
   const dx = player.pos.x - e.pos.x;
   const dz = player.pos.z - e.pos.z;
-  const base = Math.atan2(dx, dz);
+  const base = Math.atan2(dx, dz) + angleOffset;
   for (let i = 0; i < count; i += 1) {
     const a = base + (i - (count - 1) / 2) * spread;
     spawnEnemyProjectileDir(e, Math.sin(a), Math.cos(a), 0.85);
   }
 }
 
-function fireEnemyRadial(e, count) {
+function fireEnemyRadial(e, count, angleOffset = 0) {
   for (let i = 0; i < count; i += 1) {
-    const a = (i / count) * Math.PI * 2;
+    const a = angleOffset + (i / count) * Math.PI * 2;
     spawnEnemyProjectileDir(e, Math.sin(a), Math.cos(a), 0.75);
   }
 }
@@ -1306,13 +1898,14 @@ function updateProjectiles(dt) {
     let dead = false;
     let hitWallOrGround = false;
 
+    const maxCoord = ARENA.halfSize + 6;
     if (pr.life <= 0) dead = true;
-    if (Math.abs(pos.x) > 64 || Math.abs(pos.z) > 64 || pos.y > 42) dead = true;
+    if (Math.abs(pos.x) > maxCoord || Math.abs(pos.z) > maxCoord || pos.y > 42) dead = true;
     if (!dead && pos.y <= 0.08) {
       dead = true;
       hitWallOrGround = true;
     }
-    if (!dead && pos.y < 3.6 && pointInColliders(pos.x, pos.z, world.colliders, pr.radius)) {
+    if (!dead && pointInColliders(pos.x, pos.z, world.colliders, pr.radius, pos.y)) {
       dead = true;
       hitWallOrGround = true;
     }
@@ -1332,10 +1925,12 @@ function updateProjectiles(dt) {
           break;
         }
 
-        damageEnemy(e, damageAfterDefense(pr.atk, e.def), '武器');
+        damageEnemy(e, damageAfterDefense(pr.atk, e.def), '武器', pr.shieldMult || 1);
         if (e.alive && pr.slow) {
-          e.slowTime = Math.max(e.slowTime, pr.slowDuration);
-          e.slowFactor = Math.min(e.slowFactor || 1, pr.slow);
+          const slowFactor = e.isBoss ? (WEAPONS.frost.bossSlow || 0.75) : pr.slow;
+          const slowDuration = e.isBoss ? (WEAPONS.frost.bossSlowDuration || 1.25) : pr.slowDuration;
+          e.slowTime = Math.max(e.slowTime, slowDuration);
+          e.slowFactor = Math.min(e.slowFactor || 1, slowFactor);
         }
         if (e.alive && pr.knockback && !e.isBoss) {
           const kd = tmpVec.copy(pr.vel).setY(0);
@@ -1387,7 +1982,7 @@ function explodeUltimate(pr, pos) {
   for (const e of [...enemies]) {
     if (!e.alive) continue;
     if (dist2D(center, e.pos) > radius + e.radius) continue;
-    damageEnemy(e, damageAfterDefense(pr.atk, e.def), '龙息弹');
+    damageEnemy(e, damageAfterDefense(pr.atk, e.def), '龙息弹', COMBAT.ultimateShieldMult || 2.0);
     if (e.alive) applyBurn(e, dps, COMBAT.ultimateBurnSeconds);
   }
 }
@@ -1422,9 +2017,58 @@ function triggerHitMarker(isKill = false) {
   tps.hitMarkerKill = Boolean(isKill);
 }
 
-function damageEnemy(e, amount, source = '') {
+function damageEnemy(e, amount, source = '', shieldMult = 1) {
   if (!e.alive) return;
-  e.hp = Math.max(0, e.hp - amount);
+  let finalAmount = amount;
+
+  if (e.isBoss && source !== '测试') {
+    if (e.phaseInvuln > 0) {
+      finalAmount = Math.max(1, Math.round(finalAmount * 0.2));
+    }
+    if (e.stunTimer > 0) {
+      finalAmount = Math.max(1, Math.round(finalAmount * (ENEMY_TYPES.boss.stunVulnMult || 1.35)));
+    }
+    if (e.shield > 0) {
+      const effShieldDmg = shieldMult > 1
+        ? Math.round(finalAmount * shieldMult)
+        : Math.max(1, Math.round(finalAmount * (ENEMY_TYPES.boss.shieldNormalDamageMult || 0.5)));
+      e.shield -= effShieldDmg;
+      e.hitFlash = 0.7;
+      if (source !== '灼烧') {
+        audio.play('hit');
+        triggerHitMarker(false);
+      }
+      spawnFloatText(
+        shieldMult > 1 ? `破盾 ${effShieldDmg}` : `护盾 -${effShieldDmg}`,
+        new THREE.Vector3(e.pos.x, 7.2, e.pos.z),
+        shieldMult > 1 ? '#ffe066' : '#7fe9ff',
+        shieldMult > 1,
+      );
+      if (e.shield <= 0) {
+        const overflow = Math.max(0, Math.round(-e.shield / Math.max(1, shieldMult)));
+        e.shield = 0;
+        e.maxShield = 0;
+        e.shieldCooldown = ENEMY_TYPES.boss.shieldCooldown || 22;
+        clearBossVisuals(e);
+        e.action = 'idle';
+        e.actionTimer = 0;
+        e.stunTimer = 2.5;
+        audio.play('boss_shield_break');
+        spawnRing(e.pos, 0x7fe9ff, 7.5, 0.7);
+        spawnRing(e.pos, 0xffe066, 5.2, 0.55);
+        spawnHitParticles(new THREE.Vector3(e.pos.x, 3.0, e.pos.z), 0x7fe9ff, 20);
+        spawnHitParticles(new THREE.Vector3(e.pos.x, 3.2, e.pos.z), 0xffe066, 16);
+        state.shake = Math.max(state.shake, 0.45);
+        showToast('力场护盾击破！高健过载瘫痪 2.5 秒（易伤 +35%）！', 2200);
+        if (overflow <= 0) return;
+        finalAmount = overflow;
+      } else {
+        return;
+      }
+    }
+  }
+
+  e.hp = Math.max(0, e.hp - finalAmount);
   e.hitFlash = 1;
   if (!e.isBoss) e.bar.set(e.hp / e.maxHp);
 
@@ -1433,12 +2077,15 @@ function damageEnemy(e, amount, source = '') {
     triggerHitMarker(e.hp <= 0);
   }
 
-  const color = source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : source === '拳击' ? '#ffc46b' : '#ffffff';
+  const isStunBonus = e.isBoss && e.stunTimer > 0 && source !== '灼烧' && source !== '测试';
+  const color = isStunBonus
+    ? '#ffe066'
+    : source === '灼烧' ? '#ffb067' : source === '龙息弹' ? '#ffcf7a' : source === '拳击' ? '#ffc46b' : '#ffffff';
   spawnFloatText(
-    `${amount}`,
+    `${finalAmount}`,
     new THREE.Vector3(e.pos.x, e.isBoss ? 7.2 : 2.9, e.pos.z),
     color,
-    source === '龙息弹',
+    source === '龙息弹' || isStunBonus,
   );
 
   if (e.hp <= 0) killEnemy(e);
@@ -1480,11 +2127,12 @@ function killEnemy(e) {
   state.comboTimer = 4;
   if (state.combo > state.maxCombo) state.maxCombo = state.combo;
 
+  if (e.isBoss) clearBossVisuals(e);
   e.bar.sprite.visible = false;
   scene.remove(e.group);
   if (e.cage) {
     e.cage.enemy = null;
-    e.cage.timer = e.cage.cooldown;
+    e.cage.timer = getCageCooldown(e.cage);
   }
 
   const rank = e.rank || (e.isBoss ? 4 : e.elite ? 3 : e.bounty ? 2 : 1);
@@ -1584,13 +2232,22 @@ function gainXp(amount) {
 }
 
 // ============================================================
-// 刷怪笼
+// 刷怪笼（前期偏慢，随刷新次数逐步加快并强化血攻与晶体，至顶点封顶）
 // ============================================================
+function getCageCooldown(cage) {
+  const base = cage.cooldown || 14;
+  const minCd = cage.minCooldown ?? Math.max(4, base * 0.45);
+  const step = cage.cooldownStep ?? 1.2;
+  const count = cage.spawnCount || 0;
+  return Math.max(minCd, base - count * step);
+}
+
 function resetSpawners() {
   for (const cage of world.spawners) {
     cage.enemy = null;
     cage.nameIndex = 0;
-    cage.timer = SPAWNER_RULES.initialDelay + Math.random() * 1.2;
+    cage.spawnCount = 0;
+    cage.timer = SPAWNER_RULES.initialDelay + Math.random() * 1.4;
   }
 }
 
@@ -1612,6 +2269,9 @@ function spawnFromCage(cage) {
   if (cage.enemy && cage.enemy.alive) return;
   const name = cage.names[cage.nameIndex % cage.names.length];
   cage.nameIndex += 1;
+  cage.spawnCount = (cage.spawnCount || 0) + 1;
+  const maxTier = SPAWNER_RULES.maxTier || 6;
+  const tier = Math.min(maxTier, cage.spawnCount - 1);
   const enemy = createEnemy(scene, {
     type: cage.type,
     x: cage.spawnPos.x,
@@ -1619,6 +2279,7 @@ function spawnFromCage(cage) {
     elite: Boolean(cage.elite),
     name,
     bounty: false,
+    tier,
     cage,
   });
   enemies.push(enemy);
@@ -1629,6 +2290,10 @@ function spawnFromCage(cage) {
     cage.area === 'elite' ? 0xffb067 : 0xb6a5ff,
     12,
   );
+  if (tier > 0 && cage.spawnCount <= maxTier + 1) {
+    const label = tier >= maxTier ? '已达满阶顶点' : `强+${tier}`;
+    showToast(`${cage.label}刷新加快：${enemy.name}（${label}，晶体产量提升）`, 1800);
+  }
   audio.play('spawn');
 }
 
@@ -1767,7 +2432,7 @@ function exitPointerLockSafe() {
 }
 
 function requestPointerLockSafe() {
-  if (state.phase !== 'playing' || state.paused || state.cameraMode !== 'shoulder') return;
+  if (state.phase !== 'playing' || state.paused) return;
   if (document.pointerLockElement === renderer.domElement) return;
   try {
     const res = renderer.domElement.requestPointerLock?.();
@@ -1793,7 +2458,11 @@ function onPlayerDeath() {
   spawnHitParticles(new THREE.Vector3(p.pos.x, 1.4, p.pos.z), 0xff6b7a, 18);
   state.shake = Math.max(state.shake, 0.5);
   neutralizeEnemyProjectiles();
-  if (boss) boss.active = false;
+  if (boss) {
+    clearBossVisuals(boss);
+    boss.action = 'idle';
+    boss.active = false;
+  }
   mouse.down = false;
   mouse.rightDown = false;
   audio.play('death');
@@ -1836,7 +2505,11 @@ function respawnPlayer() {
     if (!e.alive) continue;
     e.aggro = false;
     e.attackTimer = Math.max(e.attackTimer, 1.8);
-    if (e.isBoss) e.active = false;
+    if (e.isBoss) {
+      clearBossVisuals(e);
+      e.action = 'idle';
+      e.active = false;
+    }
   }
 
   snapCamera();
@@ -1960,6 +2633,8 @@ function startGame() {
   clearDynamics();
   world.resetCrates();
   player.reset();
+  player.pos.set(ZONES.entrance.x, 0, ZONES.entrance.z);
+  player.setOpacity?.(1);
   resetSpawners();
 
   const meta = loadMeta();
@@ -1995,6 +2670,7 @@ function startGame() {
   tps.yaw = Math.PI;
   tps.pitch = -0.06;
   tps.ads = false;
+  tps.adsMode = null;
   tps.adsBlend = 0;
   tps.recoilPitch = 0;
   tps.recoilSpread = 0;
@@ -2026,7 +2702,7 @@ function startGame() {
   const supplyText = (bonusCrystals > 0 || bonusCores > 0)
     ? `（已领取上局补给：${bonusCrystals > 0 ? `${bonusCrystals} 晶体` : ''}${bonusCrystals > 0 && bonusCores > 0 ? ' + ' : ''}${bonusCores > 0 ? `${bonusCores} 武器核心` : ''}）`
     : '';
-  showToast(`任务开始：搜集晶体与蓝图，按住右键开镜瞄准。${supplyText}`, 3000);
+  showToast(`任务开始：搜集纳米晶体与蓝图，步枪/磁轨右键开镜。${supplyText}`, 3000);
   audio.play('ui');
 }
 
@@ -2034,13 +2710,17 @@ function spawnEnemies() {
   boss = null;
   for (const spawn of SPAWNS) {
     const enemy = createEnemy(scene, spawn);
+    if (enemy.isBoss) {
+      initBossRuntime(enemy);
+      boss = enemy;
+    }
     enemies.push(enemy);
-    if (enemy.isBoss) boss = enemy;
   }
 }
 
 function clearDynamics() {
   for (const e of enemies) {
+    if (e.isBoss) clearBossVisuals(e);
     scene.remove(e.group);
     disposeObject(e.group);
   }
@@ -2220,6 +2900,41 @@ function updateEffects(dt) {
         removeEffect(fx);
         effects.splice(i, 1);
       }
+    } else if (fx.type === 'delayed_barrage') {
+      if (fx.t >= fx.delay) {
+        effects.splice(i, 1);
+        const e = fx.bossRef;
+        if (e && e.alive && e.active && player.alive && e.stunTimer <= 0) {
+          const scatter = fx.index === 0 ? 0.6 : 2.6;
+          const tx = clamp(
+            player.pos.x + (Math.random() - 0.5) * scatter * 2,
+            world.bossArena.minX + 2,
+            world.bossArena.maxX - 2,
+          );
+          const tz = clamp(
+            player.pos.z + (Math.random() - 0.5) * scatter * 2,
+            world.bossArena.minZ + 2,
+            world.bossArena.maxZ - 2,
+          );
+          telegraphCircle(tx, tz, 3.6, 0.85, () => {
+            if (e.alive && player.alive && dist2D(player.pos, { x: tx, z: tz }) < 3.6 + COMBAT.playerRadius) {
+              damagePlayer(damageAfterDefense(e.atk * 0.95, player.def), e.name);
+            }
+            spawnRing({ x: tx, z: tz }, 0xff6b3d, 3.8, 0.42);
+            spawnHitParticles(new THREE.Vector3(tx, 0.8, tz), 0xffa63d, 12);
+            state.shake = Math.max(state.shake, 0.24);
+            audio.play('boss_slam');
+          });
+        }
+      }
+    } else if (fx.type === 'delayed_spiral') {
+      if (fx.t >= fx.delay) {
+        effects.splice(i, 1);
+        const e = fx.bossRef;
+        if (e && e.alive && e.active && player.alive && e.stunTimer <= 0) {
+          fireEnemyRadial(e, fx.count || 10, fx.angleOffset || 0);
+        }
+      }
     }
   }
 }
@@ -2247,37 +2962,40 @@ function removeEffect(fx) {
 }
 
 // ============================================================
-// 相机（真·越肩 TPS + 防穿墙 + 右键 ADS + 跟随俯视）
+// 相机（正后方 TPS + 防穿墙 + 分化开镜 ADS + 跟随俯视）
 // ============================================================
 function computeTpsCameraVectors(outPos, outLook) {
   const ads = tps.adsBlend;
+  const adsCfg = getActiveAdsConfig();
+  const mode = adsCfg?.mode || tps.adsMode;
   const effPitch = clamp(tps.pitch + tps.recoilPitch, -0.62, 0.56);
   const cosP = Math.cos(effPitch);
   const sinP = Math.sin(effPitch);
   const sinY = Math.sin(tps.yaw);
   const cosY = Math.cos(tps.yaw);
 
-  // 相机前向 & 水平右向
+  // 相机前向（正后方严格居中，side = 0）
   const fwdX = sinY * cosP;
   const fwdY = sinP;
   const fwdZ = cosY * cosP;
-  const rightX = -cosY;
-  const rightZ = sinY;
 
-  const pivotY = 1.92 - ads * 0.16;
+  const targetPivotY = mode === 'scope' ? 2.40 : 2.38;
+  const targetDist = mode === 'scope' ? 1.65 : 3.25;
+  const targetHeight = mode === 'scope' ? 0.25 : 0.58;
+
+  const pivotY = 2.34 + (targetPivotY - 2.34) * ads;
+  const dist = 5.65 + (targetDist - 5.65) * ads;
+  const height = 0.85 + (targetHeight - 0.85) * ads;
+
   const pivot = tmpVec.set(player.pos.x, pivotY, player.pos.z);
 
-  const dist = 5.45 - ads * 2.4;
-  const side = (1.06 - ads * 0.18) * tps.shoulderLerp;
-  const height = 0.48 - ads * 0.28;
-
   outPos.set(
-    pivot.x - fwdX * dist + rightX * side,
+    pivot.x - fwdX * dist,
     Math.max(0.55, pivot.y - fwdY * dist + height),
-    pivot.z - fwdZ * dist + rightZ * side,
+    pivot.z - fwdZ * dist,
   );
 
-  // 防穿墙碰撞检测：从肩部枢轴向理想镜头发射射线
+  // 防穿墙碰撞检测：从正后方枢轴向理想镜头发射射线
   if (world.cameraColliders && world.cameraColliders.length > 0) {
     const toCam = tmpVec2.copy(outPos).sub(pivot);
     const fullDist = toCam.length();
@@ -2286,7 +3004,7 @@ function computeTpsCameraVectors(outPos, outLook) {
       camRaycaster.far = fullDist;
       const hits = camRaycaster.intersectObjects(world.cameraColliders, false);
       if (hits.length > 0 && hits[0].distance < fullDist) {
-        const safeDist = Math.max(0.95, hits[0].distance - 0.35);
+        const safeDist = Math.max(0.95, hits[0].distance - 0.45);
         outPos.copy(pivot).addScaledVector(camRaycaster.ray.direction, safeDist);
         if (outPos.y < 0.55) outPos.y = 0.55;
       }
@@ -2294,14 +3012,61 @@ function computeTpsCameraVectors(outPos, outLook) {
   }
 
   outLook.set(
-    pivot.x + rightX * (side * 0.68) + fwdX * 48,
+    pivot.x + fwdX * 48,
     pivot.y + fwdY * 48,
-    pivot.z + rightZ * (side * 0.68) + fwdZ * 48,
+    pivot.z + fwdZ * 48,
   );
+}
+
+/**
+ * 超广角跟随视角：与正后方 TPS 共享同一套 tps.yaw / tps.pitch 朝向。
+ * 锁鼠时 360° 丝滑绕角色旋转且上下调节瞄准距离；未锁鼠时支持对称全向鼠标前瞻（无朝北死锁）。
+ */
+function computeFollowCameraVectors(outPos, outLook) {
+  const sinY = Math.sin(tps.yaw);
+  const cosY = Math.cos(tps.yaw);
+  const fx = sinY;
+  const fz = cosY;
+  const rx = -cosY;
+  const rz = sinY;
+
+  const backDist = 20.5;
+  const baseHeight = 18.2;
+
+  if (tps.pointerLocked) {
+    const pitchNorm = clamp((tps.pitch + 0.62) / 1.14, 0, 1);
+    const lookForward = 4.0 + pitchNorm * 22.0;
+    const camHeight = clamp(baseHeight - tps.pitch * 4.5, 13.5, 22.5);
+    outPos.set(
+      player.pos.x - fx * backDist,
+      camHeight,
+      player.pos.z - fz * backDist,
+    );
+    outLook.set(
+      player.pos.x + fx * lookForward,
+      1.4,
+      player.pos.z + fz * lookForward,
+    );
+  } else {
+    // 未锁鼠模式：使用屏幕空间光标对称前瞻（无论在地图北端还是南端，向任意方向瞄准都顺滑）
+    const panRight = clamp(mouse.ndc.x, -1, 1) * 8.5;
+    const panForward = clamp(mouse.ndc.y, -1, 1) * 8.5;
+    outPos.set(
+      player.pos.x - fx * backDist + rx * panRight * 0.45 + fx * panForward * 0.45,
+      baseHeight,
+      player.pos.z - fz * backDist + rz * panRight * 0.45 + fz * panForward * 0.45,
+    );
+    outLook.set(
+      player.pos.x + rx * panRight * 0.85 + fx * (3.0 + panForward * 0.85),
+      1.4,
+      player.pos.z + rz * panRight * 0.85 + fz * (3.0 + panForward * 0.85),
+    );
+  }
 }
 
 function updateCamera(dt) {
   if (state.phase === 'menu') {
+    player.setOpacity?.(1);
     const t = performance.now() / 1000;
     camera.position.set(Math.sin(t * 0.08) * 38, 28 + Math.sin(t * 0.12) * 3, 52 + Math.cos(t * 0.08) * 10);
     camera.lookAt(0, 3.2, -4);
@@ -2313,9 +3078,15 @@ function updateCamera(dt) {
   }
 
   if (state.cameraMode === 'shoulder') {
-    const adsTarget = isAdsActive() ? 1 : 0;
+    const adsNow = isAdsActive();
+    const adsCfg = getActiveAdsConfig();
+    if (adsNow && adsCfg) tps.adsMode = adsCfg.mode;
+    const adsTarget = adsNow ? 1 : 0;
     tps.adsBlend += (adsTarget - tps.adsBlend) * (1 - Math.exp(-dt * 14));
-    tps.shoulderLerp += (tps.shoulderSide - tps.shoulderLerp) * (1 - Math.exp(-dt * 11));
+    if (!adsNow && tps.adsBlend < 0.005) {
+      tps.adsBlend = 0;
+      tps.adsMode = null;
+    }
 
     const desiredPos = new THREE.Vector3();
     const desiredLook = new THREE.Vector3();
@@ -2326,33 +3097,45 @@ function updateCamera(dt) {
     camTarget.lerp(desiredLook, 1 - Math.exp(-dt * 24));
 
     const dashBoost = player.dashTime > 0 ? 4.5 : 0;
-    const targetFov = 60 - tps.adsBlend * 20 + dashBoost;
+    const baseFov = 60 + dashBoost;
+    const adsFov = adsCfg?.fov ?? (tps.adsMode === 'scope' ? 26 : 38);
+    const targetFov = baseFov + (adsFov - baseFov) * tps.adsBlend;
     if (Math.abs(camera.fov - targetFov) > 0.01) {
       camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 12));
       camera.updateProjectionMatrix();
     }
+
+    // 开镜人物透明度渐隐（方案 A：狙击镜全隐，全息镜半透）
+    if (tps.adsBlend > 0.02) {
+      const mode = adsCfg?.mode || tps.adsMode;
+      if (mode === 'scope') {
+        player.setOpacity?.(tps.adsBlend > 0.45 ? 0 : clamp(1 - tps.adsBlend * 1.8, 0, 1));
+      } else {
+        player.setOpacity?.(clamp(1 - tps.adsBlend * 0.65, 0.35, 1));
+      }
+    } else {
+      player.setOpacity?.(1);
+    }
   } else {
-    // 跟随俯视模式：加入柔和的鼠标前瞻偏移
-    const lookAheadX = clamp((aimPoint.x - player.pos.x) * 0.16, -3.2, 3.2);
-    const lookAheadZ = clamp((aimPoint.z - player.pos.z) * 0.16, -3.2, 3.2);
-    const desired = tmpVec.copy(player.pos).add(FOLLOW_CAMERA.offset).clone();
-    desired.x += lookAheadX;
-    desired.z += lookAheadZ;
-    camera.position.lerp(desired, 1 - Math.exp(-dt * 6));
+    player.setOpacity?.(1);
+    const desiredPos = new THREE.Vector3();
+    const desiredLook = new THREE.Vector3();
+    computeFollowCameraVectors(desiredPos, desiredLook);
 
-    camTarget.lerp(
-      new THREE.Vector3(player.pos.x + lookAheadX * 0.5, FOLLOW_CAMERA.look.y, player.pos.z + FOLLOW_CAMERA.look.z + lookAheadZ * 0.5),
-      1 - Math.exp(-dt * 7.5),
-    );
+    const smoothPos = 1 - Math.exp(-dt * 12);
+    const smoothLook = 1 - Math.exp(-dt * 15);
+    camera.position.lerp(desiredPos, smoothPos);
+    camTarget.lerp(desiredLook, smoothLook);
 
-    if (Math.abs(camera.fov - FOLLOW_CAMERA.fov) > 0.01) {
-      camera.fov += (FOLLOW_CAMERA.fov - camera.fov) * (1 - Math.exp(-dt * 6));
+    const targetFov = 56 + (player.dashTime > 0 ? 3.5 : 0);
+    if (Math.abs(camera.fov - targetFov) > 0.01) {
+      camera.fov += (targetFov - camera.fov) * (1 - Math.exp(-dt * 8));
       camera.updateProjectionMatrix();
     }
   }
 
   if (state.shake > 0) {
-    const k = state.cameraMode === 'shoulder' ? 0.65 : 1.8;
+    const k = state.cameraMode === 'shoulder' ? 0.65 : 1.5;
     camera.position.x += (Math.random() - 0.5) * state.shake * k;
     camera.position.y += (Math.random() - 0.5) * state.shake * k * 0.7;
     camera.position.z += (Math.random() - 0.5) * state.shake * k;
@@ -2361,15 +3144,15 @@ function updateCamera(dt) {
 }
 
 function snapCamera() {
+  player.setOpacity?.(1);
   if (state.cameraMode === 'shoulder') {
-    tps.shoulderLerp = tps.shoulderSide;
     tps.adsBlend = 0;
+    tps.adsMode = null;
     computeTpsCameraVectors(camera.position, camTarget);
     camera.fov = 60;
   } else {
-    camera.position.copy(player.pos).add(FOLLOW_CAMERA.offset);
-    camTarget.copy(player.pos).add(FOLLOW_CAMERA.look);
-    camera.fov = FOLLOW_CAMERA.fov;
+    computeFollowCameraVectors(camera.position, camTarget);
+    camera.fov = 56;
   }
   camera.updateProjectionMatrix();
   camera.lookAt(camTarget);
@@ -2401,21 +3184,25 @@ function updateEnemyLabelScales() {
 
 function toggleCamera() {
   if (state.phase !== 'playing' || state.paused) return;
-  state.cameraMode = state.cameraMode === 'shoulder' ? 'follow' : 'shoulder';
-  tps.ads = false;
-  if (state.cameraMode === 'follow') {
-    exitPointerLockSafe();
-  } else {
-    requestPointerLockSafe();
-  }
-  audio.play('camera');
-  syncHud();
-}
+  const prevMode = state.cameraMode;
+  const nextMode = prevMode === 'shoulder' ? 'follow' : 'shoulder';
 
-function swapShoulder() {
-  if (state.phase !== 'playing' || state.paused || state.cameraMode !== 'shoulder') return;
-  tps.shoulderSide *= -1;
-  audio.play('shoulder_swap');
+  // 双向实时同步朝向：绝不保留上一次切走前的旧视角状态
+  if (prevMode === 'follow' && !tps.pointerLocked && player.facing.lengthSq() > 0.01) {
+    tps.yaw = Math.atan2(player.facing.x, player.facing.z);
+    tps.pitch = -0.06;
+  } else if (prevMode === 'shoulder' && !tps.pointerLocked) {
+    mouse.ndc.set(0, 0);
+  }
+
+  state.cameraMode = nextMode;
+  tps.ads = false;
+  tps.adsMode = null;
+  if (nextMode === 'follow') {
+    player.setOpacity?.(1);
+  }
+  // 保持当前锁鼠状态不断开，双视角平滑无缝过渡
+  audio.play('camera');
   syncHud();
 }
 
@@ -2444,12 +3231,22 @@ function syncHud() {
   dom.equipLeg.classList.toggle('owned', p.equipment.leg);
 
   dom.hudStats.classList.toggle('low-hp', p.hp / p.maxHp < 0.3);
-  if (state.cameraMode === 'shoulder') {
-    dom.cameraModeLabel.textContent = tps.shoulderSide > 0 ? '越肩 TPS（右）' : '越肩 TPS（左）';
-  } else {
-    dom.cameraModeLabel.textContent = '跟随俯视';
+  dom.hudStats.classList.toggle('expanded', state.statsExpanded);
+  if (dom.statsToggleBtn) {
+    dom.statsToggleBtn.textContent = state.statsExpanded ? '收起 ▴' : '详情 ▾';
   }
-  dom.soundBtn.textContent = audio.muted ? '音效：关' : '音效：开';
+  if (dom.minimapWrap) {
+    dom.minimapWrap.classList.toggle('minimized', state.minimapMinimized);
+  }
+  if (dom.minimapToggleBtn) {
+    dom.minimapToggleBtn.textContent = state.minimapMinimized ? '+' : '−';
+  }
+  if (dom.controlsHint) {
+    dom.controlsHint.classList.toggle('minimized', state.controlsMinimized);
+  }
+
+  dom.cameraModeLabel.textContent = state.cameraMode === 'shoulder' ? '正后方 TPS' : '超广角跟随';
+  dom.soundBtn.textContent = audio.muted ? '🔇' : '🔊';
 
   // 武器栏
   const primary = WEAPONS[p.weapons.primary];
@@ -2465,19 +3262,35 @@ function syncHud() {
 
   const activeId = getActiveGunId();
   const activeWeapon = activeId ? WEAPONS[activeId] : null;
+  const adsNow = isAdsActive();
+  const adsCfg = adsNow ? getActiveAdsConfig() : null;
+
   let status = '';
   if (p.reloadTimer > 0) {
     status = `换弹中 ${p.reloadTimer.toFixed(1)}s`;
   } else if (p.weapons.activeSlot === 'melee') {
     status = '左键拳击 · 三连击';
+  } else if (adsNow && adsCfg?.mode === 'scope') {
+    status = '光学狙击镜 · 蓄力+35% +22%伤';
+  } else if (adsNow && adsCfg?.mode === 'holo') {
+    status = '全息瞄准 · 零散布 +12%伤';
   } else if (activeWeapon?.fireMode === 'charge') {
     status = p.charging
       ? `蓄力 ${Math.round((p.chargeTime / activeWeapon.chargeTime) * 100)}%`
       : '按住左键蓄力 · 松开射击';
-  } else if (isAdsActive()) {
-    status = '开镜瞄准中 · 精度提升';
   }
   dom.weaponStatus.textContent = status;
+
+  if (dom.scopeChargeText) {
+    if (activeWeapon?.fireMode === 'charge') {
+      const pct = p.charging ? Math.round(clamp(p.chargeTime / activeWeapon.chargeTime, 0, 1) * 100) : 0;
+      if (pct >= 100) dom.scopeChargeText.textContent = '已满蓄 · 松开射击';
+      else if (pct > 0) dom.scopeChargeText.textContent = `蓄力 ${pct}%`;
+      else dom.scopeChargeText.textContent = '按住左键蓄力';
+    } else {
+      dom.scopeChargeText.textContent = '按住左键蓄力';
+    }
+  }
 
   dom.dashSkill.classList.toggle('ready', p.dashCooldown <= 0);
   dom.dashCd.textContent = p.dashCooldown > 0 ? `${p.dashCooldown.toFixed(1)}s` : '就绪';
@@ -2496,6 +3309,33 @@ function syncHud() {
     dom.bossFill.style.width = `${clamp(boss.hp / boss.maxHp, 0, 1) * 100}%`;
     dom.bossPhase.textContent = `阶段 ${boss.phase} / 3`;
     dom.bossBar.dataset.phase = `${boss.phase}`;
+
+    const hasShield = boss.maxShield > 0 && boss.shield > 0;
+    if (dom.bossShieldRow) dom.bossShieldRow.classList.toggle('hidden', !hasShield);
+    if (dom.bossShieldFill) {
+      dom.bossShieldFill.style.width = `${hasShield ? clamp(boss.shield / boss.maxShield, 0, 1) * 100 : 0}%`;
+    }
+
+    if (dom.bossStatusBadge) {
+      dom.bossStatusBadge.classList.remove('stunned', 'shielded');
+      if (boss.stunTimer > 0) {
+        dom.bossStatusBadge.classList.remove('hidden');
+        dom.bossStatusBadge.classList.add('stunned');
+        dom.bossStatusBadge.textContent = `⚡ 过载瘫痪 ${boss.stunTimer.toFixed(1)}s · 易伤 +35%`;
+      } else if (hasShield) {
+        dom.bossStatusBadge.classList.remove('hidden');
+        dom.bossStatusBadge.classList.add('shielded');
+        dom.bossStatusBadge.textContent = `力场护盾 ${Math.ceil(boss.shield)} / ${boss.maxShield}`;
+      } else if (boss.action === 'laser_windup' || boss.action === 'lasering') {
+        dom.bossStatusBadge.classList.remove('hidden');
+        dom.bossStatusBadge.textContent = '⚠ 矩阵激光横扫 · 寻找掩体！';
+      } else if (boss.action === 'charge_windup' || boss.action === 'charging') {
+        dom.bossStatusBadge.classList.remove('hidden');
+        dom.bossStatusBadge.textContent = '⚠ 推进器冲锋 · 引诱撞柱！';
+      } else {
+        dom.bossStatusBadge.classList.add('hidden');
+      }
+    }
   }
 
   const showPrompt = state.phase === 'playing' && !state.paused && state.nearBase;
@@ -2509,21 +3349,23 @@ function syncHud() {
 
   const isPlaying = state.phase === 'playing' && !state.paused;
   const isTps = state.cameraMode === 'shoulder';
-  const adsNow = isAdsActive();
 
   document.body.classList.toggle('playing', isPlaying);
   document.body.classList.toggle('pointer-locked', isPlaying && tps.pointerLocked);
   document.body.classList.toggle('ads', adsNow);
+  document.body.classList.toggle('ads-holo', Boolean(adsNow && adsCfg?.mode === 'holo'));
+  document.body.classList.toggle('ads-scope', Boolean(adsNow && adsCfg?.mode === 'scope'));
 
   if (dom.lockHint) {
-    const showLockHint = isPlaying && isTps && !tps.pointerLocked;
+    dom.lockHint.textContent = '点击画面锁定准星 · 360° 视角转向 · 步枪/磁轨右键开镜 · Esc 释放鼠标';
+    const showLockHint = isPlaying && !tps.pointerLocked;
     dom.lockHint.classList.toggle('hidden', !showLockHint);
   }
 
   // 动态战术准星更新
   const ch = dom.crosshair;
   if (ch) {
-    ch.classList.toggle('tps', isTps);
+    ch.classList.toggle('tps', isTps || tps.pointerLocked);
     ch.classList.toggle('ads', adsNow);
     ch.classList.toggle('target-enemy', tps.aimingEnemy);
 
@@ -2593,7 +3435,7 @@ function closeShop() {
   state.shopOpen = false;
   keys.clear();
   dom.shop.classList.add('hidden');
-  if (state.cameraMode === 'shoulder') requestPointerLockSafe();
+  requestPointerLockSafe();
 }
 
 function openMap() {
@@ -2612,7 +3454,7 @@ function openMap() {
 function closeMap() {
   state.mapOpen = false;
   dom.mapOverlay.classList.add('hidden');
-  if (state.cameraMode === 'shoulder') requestPointerLockSafe();
+  requestPointerLockSafe();
 }
 
 function toggleMap() {
@@ -2698,12 +3540,15 @@ function renderShop() {
       const hex = `#${w.color.toString(16).padStart(6, '0')}`;
       const slotLabel = w.slot === 'primary' ? '主武器' : '副武器';
       const damage = w.damage * (1 + ECONOMY.weaponDamagePerLevel * (lvl - 1));
+      const extraTags = [];
+      if (w.ads?.label) extraTags.push(`<span class="shop-tag">${w.ads.label}</span>`);
+      if ((w.shieldMult || 1) >= 2) extraTags.push('<span class="shop-tag">破盾 ×2</span>');
       const row = document.createElement('div');
       row.className = `shop-item${equipped && owned ? ' owned' : ''}`;
       row.innerHTML = `
         <div class="shop-icon" style="background: radial-gradient(circle at 35% 30%, #ffffff, ${hex} 45%, #0d2233)"></div>
         <div class="shop-info">
-          <div class="shop-name">${w.name}<span class="shop-level">Lv.${lvl}</span>${equipped && owned ? ' <span class="shop-tag">已装备</span>' : ''}</div>
+          <div class="shop-name">${w.name}<span class="shop-level">Lv.${lvl}</span>${equipped && owned ? ' <span class="shop-tag">已装备</span>' : ''}${extraTags.length ? ` ${extraTags.join(' ')}` : ''}</div>
           <div class="shop-desc">${slotLabel} · ${w.desc}<br>弹夹 ${WEAPON_DEFAULTS.magSize} · 伤害倍率 ×${damage.toFixed(2)}</div>
         </div>
         <div class="shop-buttons">${buttons.join('')}</div>
@@ -2834,7 +3679,7 @@ function updateMetaDisplay() {
 }
 
 // ============================================================
-// 输入（经典 PC TPS：Pointer Lock + 按住右键开镜 + V 切肩 + C 切视角）
+// 输入（经典 PC TPS：Pointer Lock + 分化右键开镜 + C 切视角 + Tab/H 折叠 HUD）
 // ============================================================
 function setupInput() {
   document.addEventListener('pointerlockchange', () => {
@@ -2848,6 +3693,9 @@ function setupInput() {
 
   window.addEventListener('keydown', (e) => {
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      e.preventDefault();
+    }
+    if (e.code === 'Tab' && state.phase === 'playing') {
       e.preventDefault();
     }
     if (e.repeat) return;
@@ -2864,8 +3712,15 @@ function setupInput() {
     else if (e.code === 'KeyQ') tryUltimate();
     else if (e.code === 'Space') tryDash();
     else if (e.code === 'KeyC') toggleCamera();
-    else if (e.code === 'KeyV') swapShoulder();
-    else if (e.code === 'KeyR') startReload();
+    else if (e.code === 'Tab' && state.phase === 'playing' && !state.paused) {
+      state.statsExpanded = !state.statsExpanded;
+      audio.play('ui');
+      syncHud();
+    } else if (e.code === 'KeyH' && state.phase === 'playing' && !state.paused) {
+      state.controlsMinimized = !state.controlsMinimized;
+      audio.play('ui');
+      syncHud();
+    } else if (e.code === 'KeyR') startReload();
     else if (e.code === 'Digit1' || e.code === 'Numpad1') switchWeaponSlot('primary');
     else if (e.code === 'Digit2' || e.code === 'Numpad2') switchWeaponSlot('secondary');
     else if (e.code === 'Digit4' || e.code === 'Numpad4') toggleMelee();
@@ -2880,8 +3735,11 @@ function setupInput() {
   });
 
   window.addEventListener('mousemove', (e) => {
-    if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && tps.pointerLocked) {
-      const sens = tps.sensitivity * (isAdsActive() ? 0.62 : 1.0);
+    if (state.phase === 'playing' && !state.paused && tps.pointerLocked) {
+      const adsNow = isAdsActive();
+      const adsCfg = adsNow ? getActiveAdsConfig() : null;
+      const sensMult = adsCfg ? (adsCfg.mode === 'scope' ? 0.42 : 0.62) : 1.0;
+      const sens = tps.sensitivity * sensMult;
       tps.yaw -= (e.movementX || 0) * sens;
       tps.pitch = clamp(tps.pitch - (e.movementY || 0) * sens, -0.62, 0.52);
       return;
@@ -2889,7 +3747,7 @@ function setupInput() {
 
     mouse.ndc.x = (e.clientX / window.innerWidth) * 2 - 1;
     mouse.ndc.y = -(e.clientY / window.innerHeight) * 2 + 1;
-    if (state.cameraMode !== 'shoulder') {
+    if (state.cameraMode !== 'shoulder' && !tps.pointerLocked) {
       dom.crosshair.style.left = `${e.clientX}px`;
       dom.crosshair.style.top = `${e.clientY}px`;
     }
@@ -2897,16 +3755,20 @@ function setupInput() {
 
   renderer.domElement.addEventListener('mousedown', (e) => {
     audio.unlock();
-    if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && !tps.pointerLocked) {
+    if (state.phase === 'playing' && !state.paused && !tps.pointerLocked) {
       requestPointerLockSafe();
     }
     if (e.button === 0) {
       mouse.down = true;
     } else if (e.button === 2) {
       mouse.rightDown = true;
-      if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && player.weapons.activeSlot !== 'melee') {
-        if (!tps.ads) audio.play('ads_in');
+      const adsCfg = getActiveAdsConfig();
+      if (state.phase === 'playing' && !state.paused && state.cameraMode === 'shoulder' && adsCfg) {
+        if (!tps.ads) {
+          audio.play(adsCfg.mode === 'scope' ? 'scope_in' : 'ads_in');
+        }
         tps.ads = true;
+        tps.adsMode = adsCfg.mode;
       }
     }
   });
@@ -2916,7 +3778,9 @@ function setupInput() {
       mouse.down = false;
     } else if (e.button === 2) {
       mouse.rightDown = false;
-      if (tps.ads) audio.play('ads_out');
+      if (tps.ads) {
+        audio.play(tps.adsMode === 'scope' ? 'scope_out' : 'ads_out');
+      }
       tps.ads = false;
     }
   });
@@ -2961,6 +3825,25 @@ function setupUI() {
     if (state.phase === 'playing') openMap();
   });
 
+  dom.statsToggleBtn?.addEventListener('click', () => {
+    state.statsExpanded = !state.statsExpanded;
+    audio.play('ui');
+    syncHud();
+  });
+
+  dom.minimapToggleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    state.minimapMinimized = !state.minimapMinimized;
+    audio.play('ui');
+    syncHud();
+  });
+
+  dom.controlsToggleBtn?.addEventListener('click', () => {
+    state.controlsMinimized = !state.controlsMinimized;
+    audio.play('ui');
+    syncHud();
+  });
+
   dom.shopTabs.querySelectorAll('button[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.shopTab = btn.dataset.tab;
@@ -2972,7 +3855,7 @@ function setupUI() {
   dom.soundBtn.addEventListener('click', () => {
     audio.unlock();
     const muted = audio.toggleMute();
-    dom.soundBtn.textContent = muted ? '音效：关' : '音效：开';
+    dom.soundBtn.textContent = muted ? '🔇' : '🔊';
     if (!muted) audio.play('ui');
   });
 
@@ -3000,10 +3883,56 @@ window.__MATRIX_HUNT__ = {
     damagePlayer: (n) => damagePlayer(n, '测试'),
     teleport: (x, z) => { player.pos.set(x, 0, z); },
     setCameraAngles: (yaw, pitch = -0.06) => { tps.yaw = yaw; tps.pitch = pitch; },
-    setAds: (on) => { tps.ads = Boolean(on); },
-    damageEnemy: (index, n) => {
+    setAds: (on) => {
+      const want = Boolean(on);
+      const adsCfg = getActiveAdsConfig();
+      if (want && adsCfg) {
+        tps.ads = true;
+        tps.adsMode = adsCfg.mode;
+      } else {
+        tps.ads = false;
+      }
+      syncHud();
+    },
+    damageEnemy: (index, n, shieldMult = 1) => {
       const e = enemies[index];
-      if (e) damageEnemy(e, n, '测试');
+      if (e) damageEnemy(e, n, '测试', shieldMult);
+    },
+    triggerBossShield: (hp) => {
+      if (!boss || !boss.alive) return;
+      const sh = hp || (ENEMY_TYPES.boss.shieldHp && ENEMY_TYPES.boss.shieldHp[Math.max(1, boss.phase - 1)]) || 520;
+      boss.shield = sh;
+      boss.maxShield = sh;
+      boss.active = true;
+      audio.play('boss_shield_up');
+      syncHud();
+    },
+    triggerBossCharge: () => {
+      if (!boss || !boss.alive) return;
+      boss.active = true;
+      const dx = player.pos.x - boss.pos.x;
+      const dz = player.pos.z - boss.pos.z;
+      const d = Math.max(0.001, Math.hypot(dx, dz));
+      startBossCharge(boss, dx, dz, d);
+    },
+    triggerBossLaser: () => {
+      if (!boss || !boss.alive) return;
+      boss.active = true;
+      const dx = player.pos.x - boss.pos.x;
+      const dz = player.pos.z - boss.pos.z;
+      startBossLaser(boss, dx, dz);
+    },
+    setBossPhase: (phase) => {
+      if (!boss || !boss.alive) return;
+      const p = clamp(Math.round(phase), 1, 3);
+      boss.active = true;
+      if (p > boss.phase) {
+        boss.phase = p;
+        onBossPhase(boss);
+      } else {
+        boss.phase = p;
+      }
+      syncHud();
     },
     addResources: (crystals, blueprints, weaponCores = 0, bossCores = 0) => {
       player.crystals += crystals;
@@ -3014,6 +3943,25 @@ window.__MATRIX_HUNT__ = {
     equipWeapon: (id) => equipWeapon(id),
     switchWeapon: (slot) => switchWeaponSlot(slot),
     cancelCharge: () => cancelCharge(),
+    spawnFromCage: (idx) => {
+      const cage = world.spawners[idx];
+      if (!cage) return null;
+      if (cage.enemy && cage.enemy.alive) killEnemy(cage.enemy);
+      spawnFromCage(cage);
+      return {
+        spawnCount: cage.spawnCount,
+        nextCooldown: getCageCooldown(cage),
+        enemy: cage.enemy ? {
+          name: cage.enemy.name,
+          hp: cage.enemy.maxHp,
+          atk: cage.enemy.atk,
+          def: cage.enemy.def,
+          crystals: cage.enemy.crystals,
+          xp: cage.enemy.xp,
+          tier: cage.enemy.spawnTier,
+        } : null,
+      };
+    },
     clearAllEnemies: () => {
       for (const e of enemies) if (e.alive) killEnemy(e);
     },
